@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -22,10 +23,22 @@ CREATE TABLE IF NOT EXISTS clips (
 
 
 class Store:
+    """One SQLite connection per thread, so the web server's threads don't collide."""
+
     def __init__(self, path: Path):
-        self.db = sqlite3.connect(str(path), check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
+        self.path = str(path)
+        self._local = threading.local()
         self.db.executescript(SCHEMA)
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, timeout=30)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            self._local.conn = conn
+        return conn
 
     def new_job(self, video: str, n_clips: int, clip_len: float) -> str:
         job_id = uuid.uuid4().hex[:12]

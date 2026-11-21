@@ -2,7 +2,7 @@
 
 Turn a streamer's recorded live video (VOD) into vertical 9:16 clips: webcam on top, gameplay below. You thumbs-up or thumbs-down each clip, and the clip picker learns your taste.
 
-**Status:** step 2 of 4, the clipping pipeline with a command line. The web app with the drag-to-edit layout editor comes next.
+**Status:** working prototype. Web app with upload, thumbs up/down, and a drag-to-edit layout editor. Deployment and ads come next.
 
 ## How it works
 
@@ -31,7 +31,18 @@ pip install -r requirements.txt
 cp .env.example .env    # then paste your API keys into .env (optional)
 ```
 
-Make clips:
+Start the website:
+
+```bash
+uvicorn clipforge.web:app --reload
+```
+
+Open http://localhost:8000, upload a stream recording, pick how many clips and how long, and click **Make clips**. Then:
+
+- Press thumbs up or down under each clip. The "What it has learned" panel updates right away.
+- Press **Edit layout** to drag the webcam (blue) and content (orange) boxes, change the webcam height, and re-render.
+
+Or use the command line. Make clips:
 
 ```bash
 python -m clipforge clip path/to/stream.mp4 --clips 5 --length 45
@@ -44,6 +55,10 @@ python -m clipforge rate <clip id> up
 python -m clipforge rate <clip id> down
 python -m clipforge weights     # see what the ranker has learned
 ```
+
+## Ads
+
+Set `ADSENSE_CLIENT=ca-pub-...` in `.env` once Google approves the site, and the two sidebar slots turn into AdSense units. Until then they show "Ad space".
 
 ## API keys (optional)
 

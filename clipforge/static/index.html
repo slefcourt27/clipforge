@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipForge: stream VOD to vertical clips</title>
+<meta name="description" content="Turn your stream recording into vertical clips. AI picks the moments, you fix the layout, and every rating makes the next batch better.">
+<!--ADSENSE-->
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e8eaf0; --muted:#9aa3b2;
+          --accent:#7c5cff; --cam:#3aa0ff; --content:#ff9f3a; --good:#2fbf71; --bad:#e5484d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:18px 28px; border-bottom:1px solid var(--line); display:flex; align-items:baseline; gap:14px; }
+  header h1 { margin:0; font-size:22px; letter-spacing:.3px; }
+  header span { color:var(--muted); }
+  .wrap { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:24px; padding:24px 28px; max-width:1400px; margin:0 auto; }
+  @media (max-width:900px) { .wrap { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:20px; }
+  .panel h2 { margin:0 0 12px; font-size:16px; }
+  label { display:block; color:var(--muted); font-size:13px; margin-bottom:4px; }
+  input[type=number], input[type=file] { background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; width:100%; }
+  .row { display:grid; grid-template-columns:2fr 1fr 1fr auto; gap:12px; align-items:end; }
+  @media (max-width:700px) { .row { grid-template-columns:1fr 1fr; } }
+  button { background:var(--accent); color:white; border:0; border-radius:8px; padding:9px 16px; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  button:disabled { opacity:.5; cursor:default; }
+  .status { margin-top:12px; color:var(--muted); min-height:22px; }
+  .bar { height:4px; background:var(--line); border-radius:2px; overflow:hidden; margin-top:8px; display:none; }
+  .bar i { display:block; height:100%; width:40%; background:var(--accent); animation:slide 1.2s infinite ease-in-out; }
+  @keyframes slide { 0% { margin-left:-40%; } 100% { margin-left:100%; } }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:18px; }
+  .clip { background:#0c0e12; border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .clip video { width:100%; aspect-ratio:9/16; background:black; display:block; }
+  .clip .meta { padding:10px 12px; flex:1; }
+  .clip .title { font-weight:600; }
+  .clip .sub { color:var(--muted); font-size:12.5px; margin-top:2px; }
+  .clip .reason { font-size:13px; margin-top:6px; }
+  .clip .actions { display:flex; gap:8px; padding:0 12px 12px; }
+  .clip .actions button { flex:1; padding:7px 0; }
+  .vote.up.on { background:var(--good); border-color:var(--good); }
+  .vote.down.on { background:var(--bad); border-color:var(--bad); }
+  .ad { border:1px dashed var(--line); border-radius:12px; min-height:250px; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:13px; margin-bottom:20px; }
+  .weights div { display:grid; grid-template-columns:96px 1fr 44px; gap:8px; align-items:center; font-size:12.5px; margin:3px 0; }
+  .weights .track { height:8px; background:var(--line); border-radius:4px; position:relative; }
+  .weights .fill { position:absolute; top:0; bottom:0; border-radius:4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  /* editor */
+  .modal { position:fixed; inset:0; background:rgba(0,0,0,.7); display:none; align-items:center; justify-content:center; z-index:10; padding:20px; }
+  .modal.open { display:flex; }
+  .editor { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:18px; width:min(1200px,100%); max-height:100%; overflow:auto; }
+  .editor-body { display:grid; grid-template-columns:minmax(0,1fr) 220px; gap:18px; margin-top:12px; }
+  @media (max-width:800px) { .editor-body { grid-template-columns:1fr; } }
+  .stage { position:relative; user-select:none; }
+  .stage img { width:100%; display:block; border-radius:6px; }
+  .box { position:absolute; border:2px solid; cursor:move; }
+  .box.cam { border-color:var(--cam); background:rgba(58,160,255,.12); }
+  .box.content { border-color:var(--content); background:rgba(255,159,58,.10); }
+  .box .tag { position:absolute; top:-22px; left:-2px; font-size:12px; font-weight:600; padding:1px 6px; border-radius:4px 4px 0 0; color:#0f1115; }
+  .box.cam .tag { background:var(--cam); } .box.content .tag { background:var(--content); }
+  .box .handle { position:absolute; right:-7px; bottom:-7px; width:14px; height:14px; border-radius:3px; cursor:nwse-resize; }
+  .box.cam .handle { background:var(--cam); } .box.content .handle { background:var(--content); }
+  canvas#preview { width:100%; aspect-ratio:9/16; background:black; border-radius:8px; display:block; }
+  .controls { display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  .controls input[type=range] { width:180px; }
+</style>
+</head>
+<body>
+<header><h1>ClipForge</h1><span>Stream VOD in, vertical clips out. Your ratings teach it what to pick.</span></header>
+<div class="wrap">
+  <main>
+    <section class="panel">
+      <h2>1. Upload a stream recording</h2>
+      <form id="upload" class="row">
+        <div><label for="file">Video file</label><input id="file" type="file" accept="video/*" required></div>
+        <div><label for="n">Number of clips</label><input id="n" type="number" min="1" max="20" value="5" required></div>
+        <div><label for="len">Seconds per clip</label><input id="len" type="number" min="5" max="180" value="45" required></div>
+        <div><button id="go" type="submit">Make clips</button></div>
+      </form>
+      <div class="status" id="status"></div>
+      <div class="bar" id="bar"><i></i></div>
+    </section>
+    <section class="panel" id="results" hidden>
+      <h2>2. Watch, rate and fix the layout</h2>
+      <p class="muted" id="jobinfo"></p>
+      <div class="grid" id="clips"></div>
+    </section>
+  </main>
+  <aside>
+    <div class="ad" id="ad1">Ad space</div>
+    <section class="panel">
+      <h2>What it has learned</h2>
+      <p class="muted" id="ratings">No ratings yet.</p>
+      <div class="weights" id="weights"></div>
+    </section>
+    <div class="ad" id="ad2">Ad space</div>
+  </aside>
+</div>
+
+<div class="modal" id="modal">
+  <div class="editor">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <h2 style="margin:0;font-size:17px">Edit layout</h2>
+      <button class="ghost" id="close">Close</button>
+    </div>
+    <p class="muted" style="margin:6px 0 0">Drag the boxes to choose what goes on top (webcam) and below (content). Drag the corner to resize.</p>
+    <div class="editor-body">
+      <div>
+        <div class="stage" id="stage">
+          <img id="frame" alt="Frame from the stream">
+          <div class="box cam" id="boxcam"><span class="tag">Webcam</span><span class="handle"></span></div>
+          <div class="box content" id="boxcontent"><span class="tag">Content</span><span class="handle"></span></div>
+        </div>
+        <div class="controls">
+          <label style="margin:0"><input type="checkbox" id="splitmode" checked> Webcam on top</label>
+          <label style="margin:0">Webcam height <input type="range" id="split" min="0.15" max="0.6" step="0.01"> <span id="splitval"></span></label>
+          <button id="render">Render clip</button>
+          <span class="muted" id="editstatus"></span>
+        </div>
+      </div>
+      <div><label>Preview</label><canvas id="preview" width="270" height="480"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const ADSENSE = "__ADSENSE_CLIENT__";
+let job = null, poll = null;
+
+if (ADSENSE) {
+  for (const id of ["ad1", "ad2"]) {
+    $(id).innerHTML = `<ins class="adsbygoogle" style="display:block;width:100%" data-ad-client="${ADSENSE}" data-ad-format="auto" data-full-width-responsive="true"></ins>`;
+    (window.adsbygoogle = window.adsbygoogle || []).push({});
+  }
+}
+
+$("upload").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = $("file").files[0];
+  if (!f) return;
+  const fd = new FormData();
+  fd.append("file", f); fd.append("n_clips", $("n").value); fd.append("clip_len", $("len").value);
+  $("go").disabled = true; $("bar").style.display = "block";
+  setStatus(`Uploading ${(f.size / 1e6).toFixed(0)} MB...`);
+  const r = await fetch("/api/jobs", { method: "POST", body: fd });
+  const d = await r.json();
+  if (!r.ok) { setStatus(d.detail || "Upload failed."); $("go").disabled = false; $("bar").style.display = "none"; return; }
+  history.replaceState(null, "", `?job=${d.job_id}`);
+  watch(d.job_id);
+});
+
+function setStatus(t) { $("status").textContent = t; }
+
+function watch(id) {
+  clearInterval(poll);
+  const tick = async () => {
+    const r = await fetch(`/api/jobs/${id}`);
+    if (!r.ok) { setStatus("Job not found."); clearInterval(poll); return; }
+    job = await r.json();
+    setStatus(job.status === "error" ? `Something went wrong: ${job.error}` : job.progress);
+    if (job.status === "done" || job.status === "error") {
+      clearInterval(poll); $("go").disabled = false; $("bar").style.display = "none";
+      if (job.status === "done") showClips();
+    }
+  };
+  tick(); poll = setInterval(tick, 1500);
+}
+
+function fmt(s) { return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`; }
+
+function showClips() {
+  $("results").hidden = false;
+  const i = job.info || {};
+  const notes = [];
+  if (!i.transcribed) notes.push("no transcript (add a Whisper key for smarter picks)");
+  if (!i.used_llm) notes.push("Claude scoring off");
+  if (!i.face_found) notes.push("no webcam found, so clips are a single crop; use Edit layout to add one");
+  $("jobinfo").textContent = `${job.clips.length} clips from a ${fmt(i.duration || 0)} video.` + (notes.length ? " Note: " + notes.join("; ") + "." : "");
+  $("clips").innerHTML = "";
+  for (const c of job.clips) $("clips").appendChild(card(c));
+}
+
+function card(c) {
+  const el = document.createElement("div");
+  el.className = "clip";
+  el.innerHTML = `
+    <video controls preload="metadata" poster="${c.thumb}?v=${Date.now()}" src="${c.video}?v=${Date.now()}"></video>
+    <div class="meta">
+      <div class="title"></div>
+      <div class="sub">${fmt(c.start)} to ${fmt(c.end)} · predicted ${Math.round(c.predicted * 100)}% thumbs up</div>
+      <div class="reason"></div>
+    </div>
+    <div class="actions">
+      <button class="ghost vote up" title="Thumbs up">👍</button>
+      <button class="ghost vote down" title="Thumbs down">👎</button>
+      <button class="ghost edit">Edit layout</button>
+    </div>`;
+  el.querySelector(".title").textContent = c.title;
+  el.querySelector(".reason").textContent = c.reason || "";
+  const up = el.querySelector(".up"), down = el.querySelector(".down");
+  const paint = (r) => { up.classList.toggle("on", r === 1); down.classList.toggle("on", r === 0); };
+  paint(c.rating);
+  for (const [btn, vote] of [[up, "up"], [down, "down"]]) {
+    btn.onclick = async () => {
+      const r = await fetch(`/api/clips/${c.id}/rate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ vote }) });
+      if (r.ok) { c.rating = vote === "up" ? 1 : 0; paint(c.rating); showWeights(await r.json()); }
+    };
+  }
+  el.querySelector(".edit").onclick = () => openEditor(c, el);
+  return el;
+}
+
+const LABELS = { bias: "Baseline", loud_mean: "Loudness", loud_peak: "Peak volume", loud_bursts: "Loud bursts", loud_rise: "Builds up",
+  speech_rate: "Talking speed", hype_words: "Hype words", punctuation: "Exclaims", position: "Later in stream", llm_score: "Claude's score" };
+function showWeights(d) {
+  $("ratings").textContent = d.ratings ? `Learned from ${d.ratings} rating${d.ratings === 1 ? "" : "s"}. Longer bars matter more.` : "No ratings yet. These are the starting weights.";
+  const max = Math.max(...Object.values(d.weights).map(Math.abs), 0.5);
+  $("weights").innerHTML = "";
+  for (const [k, w] of Object.entries(d.weights)) {
+    if (k === "bias") continue;
+    const pct = Math.abs(w) / max * 50;
+    const row = document.createElement("div");
+    row.innerHTML = `<span>${LABELS[k] || k}</span><span class="track"><span class="fill" style="left:${w >= 0 ? 50 : 50 - pct}%;width:${pct}%;background:${w >= 0 ? "var(--good)" : "var(--bad)"}"></span></span><span>${w >= 0 ? "+" : ""}${w.toFixed(2)}</span>`;
+    $("weights").appendChild(row);
+  }
+}
+fetch("/api/ranker").then((r) => r.json()).then(showWeights);
+
+/* ---------- layout editor ---------- */
+let ed = null; // {clip, card, W, H, layout}
+const OUT_W = 1080, OUT_H = 1920;
+
+function openEditor(c, cardEl) {
+  const L = JSON.parse(JSON.stringify(c.layout));
+  if (!L.webcam) L.webcam = { x: 0.02, y: 0.02, w: 0.28, h: 0.28 };
+  ed = { clip: c, card: cardEl, W: job.info.width, H: job.info.height, layout: L };
+  $("splitmode").checked = L.mode === "split";
+  $("split").value = L.split;
+  $("editstatus").textContent = "";
+  $("frame").onload = () => { fixAspect("webcam"); fixAspect("content"); draw(); };
+  $("frame").src = `/api/jobs/${job.id}/frame?t=${(c.start + c.end) / 2}`;
+  $("modal").classList.add("open");
+}
+$("close").onclick = () => $("modal").classList.remove("open");
+
+function targetAspect(which) {
+  const L = ed.layout, split = L.mode === "split" ? +L.split : 0;
+  const h = which === "webcam" ? OUT_H * split : OUT_H * (1 - split);
+  return OUT_W / h; // width / height in pixels
+}
+// Keep a box at its output aspect ratio, centred where it was, inside the frame.
+function fixAspect(which) {
+  const b = ed.layout[which], a = targetAspect(which), W = ed.W, H = ed.H;
+  const cx = (b.x + b.w / 2) * W, cy = (b.y + b.h / 2) * H;
+  // Content keeps its height (gameplay usually fills the frame top to bottom); webcam keeps its width.
+  let w, h;
+  if (which === "content") { h = b.h * H; w = h * a; } else { w = b.w * W; h = w / a; }
+  if (h > H) { h = H; w = h * a; }
+  if (w > W) { w = W; h = w / a; }
+  b.w = w / W; b.h = h / H;
+  b.x = Math.min(Math.max(cx / W - b.w / 2, 0), 1 - b.w);
+  b.y = Math.min(Math.max(cy / H - b.h / 2, 0), 1 - b.h);
+}
+
+function draw() {
+  const L = ed.layout;
+  $("splitval").textContent = `${Math.round(L.split * 100)}%`;
+  $("split").disabled = L.mode !== "split";
+  for (const [which, id] of [["webcam", "boxcam"], ["content", "boxcontent"]]) {
+    const b = L[which], el = $(id);
+    el.style.display = which === "webcam" && L.mode !== "split" ? "none" : "block";
+    Object.assign(el.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` });
+  }
+  const cv = $("preview"), ctx = cv.getContext("2d"), img = $("frame");
+  const sx = img.naturalWidth / ed.W, sy = img.naturalHeight / ed.H;
+  const paint = (b, dy, dh) => ctx.drawImage(img, b.x * ed.W * sx, b.y * ed.H * sy, b.w * ed.W * sx, b.h * ed.H * sy, 0, dy, cv.width, dh);
+  ctx.fillStyle = "black"; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (L.mode === "split") {
+    const top = Math.round(cv.height * L.split);
+    paint(L.webcam, 0, top); paint(L.content, top, cv.height - top);
+  } else paint(L.content, 0, cv.height);
+}
+
+$("splitmode").onchange = (e) => { ed.layout.mode = e.target.checked ? "split" : "single"; fixAspect("webcam"); fixAspect("content"); draw(); };
+$("split").oninput = (e) => { ed.layout.split = +e.target.value; fixAspect("webcam"); fixAspect("content"); draw(); };
+
+for (const [which, id] of [["webcam", "boxcam"], ["content", "boxcontent"]]) {
+  const el = $(id);
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const resizing = e.target.classList.contains("handle");
+    const rect = $("stage").getBoundingClientRect();
+    const b = ed.layout[which], start = { ...b }, x0 = e.clientX, y0 = e.clientY;
+    const move = (ev) => {
+      const dx = (ev.clientX - x0) / rect.width, dy = (ev.clientY - y0) / rect.height;
+      if (resizing) {
+        const a = targetAspect(which);
+        let w = Math.max(0.05, Math.min(start.w + dx, 1 - start.x));
+        let h = (w * ed.W / a) / ed.H;
+        if (start.y + h > 1) { h = 1 - start.y; w = (h * ed.H * a) / ed.W; }
+        b.w = w; b.h = h;
+      } else {
+        b.x = Math.min(Math.max(start.x + dx, 0), 1 - b.w);
+        b.y = Math.min(Math.max(start.y + dy, 0), 1 - b.h);
+      }
+      draw();
+    };
+    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+    addEventListener("pointermove", move); addEventListener("pointerup", up);
+  });
+}
+
+$("render").onclick = async () => {
+  $("render").disabled = true; $("editstatus").textContent = "Rendering...";
+  const L = ed.layout, body = { mode: L.mode, split: +L.split, content: L.content, webcam: L.mode === "split" ? L.webcam : null };
+  const r = await fetch(`/api/clips/${ed.clip.id}/layout`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  $("render").disabled = false;
+  if (!r.ok) { $("editstatus").textContent = "Render failed."; return; }
+  const c = await r.json();
+  Object.assign(ed.clip, c);
+  ed.card.replaceWith(ed.card = card(ed.clip));
+  $("editstatus").textContent = "Done.";
+  $("modal").classList.remove("open");
+};
+
+const params = new URLSearchParams(location.search);
+if (params.get("job")) watch(params.get("job"));
+</script>
+</body>
+</html>
