@@ -56,6 +56,12 @@ python -m clipforge rate <clip id> down
 python -m clipforge weights     # see what the ranker has learned
 ```
 
+## Deploy
+
+The repo includes a `Dockerfile` and a `render.yaml`. On [Render](https://render.com): **New > Blueprint**, pick this repo, paste your API keys, and deploy. That's a Starter instance (about $7/month) plus a 10 GB disk for videos (about $2.50/month).
+
+Before sharing it publicly, add sign-in and an upload size limit: right now anyone with the URL could upload video and spend your API credits.
+
 ## Ads
 
 Set `ADSENSE_CLIENT=ca-pub-...` in `.env` once Google approves the site, and the two sidebar slots turn into AdSense units. Until then they show "Ad space".

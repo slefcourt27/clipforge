@@ -1,0 +1,22 @@
+# One-click deploy on Render: New > Blueprint > pick this repo.
+services:
+  - type: web
+    name: clipforge
+    runtime: docker
+    plan: starter          # about $7/month; the free plan's 512 MB is too small for video
+    healthCheckPath: /api/ranker
+    disk:
+      name: clipforge-data
+      mountPath: /data     # uploads, clips, ratings and the learned ranker survive restarts
+      sizeGB: 10           # about $2.50/month
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: WHISPER_API_KEY
+        sync: false
+      - key: WHISPER_BASE_URL
+        value: https://api.openai.com/v1
+      - key: WHISPER_MODEL
+        value: whisper-1
+      - key: ADSENSE_CLIENT
+        sync: false
