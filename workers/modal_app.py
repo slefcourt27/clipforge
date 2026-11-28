@@ -11,13 +11,15 @@ base = (
     modal.Image.debian_slim(python_version="3.11")
     # Debian's ffmpeg is built with libass and librubberband.
     .apt_install("ffmpeg", "curl", "fontconfig", "libgl1", "libglib2.0-0")
-    .pip_install("numpy<2.3", "pyyaml", "httpx", "psycopg[binary]", "boto3", "anthropic", "pyarrow", "yt-dlp",
-                 "mediapipe==0.10.14", "fastapi[standard]")
+    # uv resolves this set quickly; plain fastapi is enough for the asgi endpoint (the [standard] extra
+    # drags in CLI tooling that made pip's resolver give up). mediapipe 0.10.14 needs numpy < 2.
+    .uv_pip_install("numpy<2", "pyyaml", "httpx", "psycopg[binary]", "boto3", "anthropic", "pyarrow", "yt-dlp",
+                    "mediapipe==0.10.14", "fastapi")
     .add_local_file("infra/fonts.sh", "/root/fonts.sh", copy=True)
     .run_commands("bash /root/fonts.sh /fonts")
     .env({"FONTS_DIR": "/fonts", "PYTHONPATH": "/root"})
 )
-gpu_image = base.pip_install("torch", "torchaudio", "librosa", "panns-inference", "paddlepaddle-gpu", "paddleocr<3")
+gpu_image = base.uv_pip_install("torch", "torchaudio", "librosa", "panns-inference", "paddlepaddle-gpu", "paddleocr<3")
 
 
 def _src(img):
