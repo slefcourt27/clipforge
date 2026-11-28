@@ -1,0 +1,533 @@
+"use client";
+import { captionCss, captionLines, LAYOUTS, outputDuration, VOICE_PRESETS } from "@clipforge/shared";
+import type { Box, CaptionStyle, EDL, LayoutType, Word } from "@clipforge/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+type Style = CaptionStyle & { trend: boolean };
+type Timeline = { raw: number[]; chat: number[]; audio: number[]; t0: number; words?: Word[] };
+type Props = {
+  clipId: string;
+  initial: { edl: EDL; title: string; postCaption: string; hashtags: string[]; status: string; reason: string };
+  proxyUrl: string | null;
+  timeline: Timeline | null;
+  peak: number | null;
+  styles: Style[];
+  game: { name: string; defaultLayout: string } | null;
+  trend: { styleId: string | null; voiceFx: string | null; hook: { value: string; examples?: { title: string }[] } | null } | null;
+};
+
+const PW = 270, PH = 480;          // preview canvas (1080x1920 / 4)
+const K = PW / 1080;
+const DEFAULT_CAM: Box = [0.7, 0.0, 0.3, 0.3];
+
+// ---------------------------------------------------------------- drawing (mirrors workers/render/layout.py)
+
+function cover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, [sx, sy, sw, sh]: number[], dx: number, dy: number, dw: number, dh: number) {
+  const ta = dw / dh;
+  if (sw / sh > ta) { const w2 = sh * ta; sx += (sw - w2) / 2; sw = w2; } else { const h2 = sw / ta; sy += (sh - h2) / 2; sh = h2; }
+  ctx.drawImage(v, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, edl: EDL, t: number) {
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (!vw) return;
+  const px = (b: Box) => [b[0] * vw, b[1] * vh, b[2] * vw, b[3] * vh];
+  const cam = px(edl.layout.cam_box ?? DEFAULT_CAM), game = px(edl.layout.game_box ?? [0, 0, 1, 1]);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, PW, PH);
+  const z = edl.zooms.reduce((m, zm) => (t >= zm.at && t <= zm.at + zm.dur + 1.2 ? Math.max(m, 1 + (zm.scale - 1) * Math.min((t - zm.at) / zm.dur, 1)) : m), 1);
+  ctx.setTransform(z, 0, 0, z, (PW / 2) * (1 - z), (PH / 2) * (1 - z));
+
+  switch (edl.layout.type) {
+    case "split": {
+      const camH = (PH * 730) / 1920;
+      cover(ctx, v, cam, 0, 0, PW, camH);
+      cover(ctx, v, game, 0, camH, PW, PH - camH);
+      break;
+    }
+    case "bubble": {
+      const [gx, gy, gw, gh] = game;
+      const cropW = (PW * gh) / PH;
+      const sx = gx + Math.max(0, Math.min(gw - cropW, gw * (edl.layout.focus_x ?? 0.5) - cropW / 2));
+      ctx.drawImage(v, sx, gy, cropW, gh, 0, 0, PW, PH);
+      const d = 400 * K, x = 40 * K, y = 160 * K;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2);
+      ctx.clip();
+      cover(ctx, v, cam, x, y, d, d);
+      ctx.restore();
+      break;
+    }
+    case "cam_only":
+      cover(ctx, v, cam, 0, 0, PW, PH);
+      break;
+    case "blur_fill": {
+      ctx.filter = "blur(8px)";
+      cover(ctx, v, [0, 0, vw, vh], 0, 0, PW, PH);
+      ctx.filter = "none";
+      const dh = (PW * vh) / vw;
+      ctx.drawImage(v, 0, (PH - dh) / 2, PW, dh);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- overlays
+
+function useClipTime(videoRef: React.RefObject<HTMLVideoElement | null>, start: number) {
+  const [t, setT] = useState(0);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => { if (videoRef.current) setT(videoRef.current.currentTime - start); raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [videoRef, start]);
+  return t;
+}
+
+function CaptionOverlay({ videoRef, edl, style, hookStyle }: { videoRef: React.RefObject<HTMLVideoElement | null>; edl: EDL; style: CaptionStyle; hookStyle: CaptionStyle }) {
+  const t = useClipTime(videoRef, edl.source.start);
+  const lines = useMemo(() => captionLines(edl.captions.words, style.words_per_line, edl.cuts), [edl.captions.words, edl.cuts, style.words_per_line]);
+  const line = edl.captions.enabled ? lines.find((l) => t >= l[0].s && t <= l[l.length - 1].e + 0.15) : undefined;
+  const active = line ? line.reduce((a, w, i) => (w.s <= t ? i : a), 0) : -1;
+  const hi = style.highlight_fill;
+  const hookCss = captionCss(hookStyle, PW);
+
+  return (
+    <>
+      {edl.hook?.text && t < edl.hook.until && (
+        <div className="pointer-events-none absolute inset-x-0 px-[6%] text-center"
+          style={{ ...hookCss, fontSize: Number(hookCss.fontSize) * 1.25, top: "20%", transform: "translateY(-50%)" }}>
+          {edl.hook.text}
+        </div>
+      )}
+      {line && (
+        <div key={line[0].s} className={`pointer-events-none absolute inset-x-0 px-[6%] text-center ${style.animation === "bounce" || style.animation === "slide_up" ? "anim-bounce" : ""}`}
+          style={{ ...captionCss(style, PW), transform: "translateY(-50%)" }}>
+          {line.map((w, i) => {
+            const isActive = i === active;
+            const css: React.CSSProperties = {};
+            if (w.emph) css.color = hi;
+            if (isActive && style.active_word === "highlight") css.color = hi;
+            if (isActive && style.active_word === "scale") { css.display = "inline-block"; css.transform = "scale(1.15)"; }
+            if (isActive && style.active_word === "box") { css.background = hi; css.borderRadius = 4; css.padding = "0 4px"; }
+            if (style.animation === "karaoke" && i <= active) css.color = hi;
+            if (style.animation === "typewriter" && i > active) css.visibility = "hidden";
+            return (
+              <span key={`${i}-${isActive}`} className={isActive && style.animation === "pop" ? "anim-pop" : undefined} style={css}>
+                {w.w}{style.emoji && w.emoji ? ` ${w.emoji}` : ""}{" "}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function TimelineView({ videoRef, timeline, edl, onSeek }: { videoRef: React.RefObject<HTMLVideoElement | null>; timeline: Timeline; edl: EDL; onSeek: (abs: number) => void }) {
+  const t = useClipTime(videoRef, 0);
+  const n = timeline.raw.length, W = 1000, H = 80;
+  const x = (abs: number) => ((abs - timeline.t0) / n) * W;
+  const path = (arr: number[]) => {
+    const max = Math.max(...arr.map(Math.abs), 1e-6), min = Math.min(...arr, 0);
+    return arr.map((v, i) => `${i ? "L" : "M"}${(i / n) * W},${H - ((v - min) / (max - min || 1)) * (H - 4)}`).join("");
+  };
+  const s = edl.source.start, e = edl.source.end;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="h-20 w-full cursor-pointer rounded bg-bg" role="slider"
+      aria-label="Clip timeline" aria-valuemin={timeline.t0} aria-valuemax={timeline.t0 + n} aria-valuenow={Math.round(t)}
+      onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); onSeek(timeline.t0 + ((ev.clientX - r.left) / r.width) * n); }}>
+      <rect x={x(s)} y={0} width={x(e) - x(s)} height={H} fill="#a3ff1222" stroke="#a3ff12" />
+      {edl.cuts.map((c, i) => <rect key={i} x={x(s + c.from)} y={0} width={x(s + c.to) - x(s + c.from)} height={H} fill="#ff000044" />)}
+      {edl.voice_fx.map((f, i) => <rect key={i} x={x(s + f.from)} y={H - 8} width={x(s + f.to) - x(s + f.from)} height={8} fill="#b266ff" />)}
+      <path d={path(timeline.audio)} fill="none" stroke="#6b6b7b" strokeWidth={1.5} />
+      <path d={path(timeline.chat)} fill="none" stroke="#38bdf8" strokeWidth={1.5} />
+      <path d={path(timeline.raw)} fill="none" stroke="#a3ff12" strokeWidth={2} />
+      <line x1={x(t)} x2={x(t)} y1={0} y2={H} stroke="white" strokeWidth={2} />
+    </svg>
+  );
+}
+
+function CamBoxEditor({ videoRef, box, onChange }: { videoRef: React.RefObject<HTMLVideoElement | null>; box: Box; onChange: (b: Box) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<{ mode: "move" | "resize"; x: number; y: number; box: Box } | null>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const v = videoRef.current, c = canvas.current?.getContext("2d");
+      if (v?.videoWidth && c) c.drawImage(v, 0, 0, 320, 180);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [videoRef]);
+
+  const clamp = (b: Box): Box => {
+    const w = Math.min(1, Math.max(0.05, b[2])), h = Math.min(1, Math.max(0.05, b[3]));
+    return [Math.min(1 - w, Math.max(0, b[0])), Math.min(1 - h, Math.max(0, b[1])), w, h];
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const dx = (e.clientX - d.x) / r.width, dy = (e.clientY - d.y) / r.height;
+    onChange(clamp(d.mode === "move" ? [d.box[0] + dx, d.box[1] + dy, d.box[2], d.box[3]] : [d.box[0], d.box[1], d.box[2] + dx, d.box[3] + dy]));
+  };
+  const begin = (mode: "move" | "resize", e: React.PointerEvent) => {
+    e.stopPropagation();
+    (e.currentTarget.parentElement as HTMLElement).setPointerCapture(e.pointerId);
+    drag.current = { mode, x: e.clientX, y: e.clientY, box };
+  };
+  const nudge = (e: React.KeyboardEvent) => {
+    const step = 0.01, [x, y, w, h] = box;
+    const map: Record<string, Box> = { ArrowLeft: [x - step, y, w, h], ArrowRight: [x + step, y, w, h], ArrowUp: [x, y - step, w, h], ArrowDown: [x, y + step, w, h] };
+    if (map[e.key]) { e.preventDefault(); onChange(clamp(map[e.key])); }
+  };
+  return (
+    <div className="relative h-[180px] w-[320px] touch-none select-none" onPointerMove={onMove} onPointerUp={() => (drag.current = null)}>
+      <canvas ref={canvas} width={320} height={180} className="rounded" />
+      <div tabIndex={0} role="button" aria-label="Facecam box. Drag or use arrow keys to move." onKeyDown={nudge}
+        onPointerDown={(e) => begin("move", e)} className="absolute cursor-move border-2 border-accent bg-accent/10"
+        style={{ left: `${box[0] * 100}%`, top: `${box[1] * 100}%`, width: `${box[2] * 100}%`, height: `${box[3] * 100}%` }}>
+        <span onPointerDown={(e) => begin("resize", e)} className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm bg-accent" />
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- editor
+
+export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game, trend }: Props) {
+  const [edl, setEdl] = useState<EDL>(initial.edl);
+  const [title, setTitle] = useState(initial.title);
+  const [postCaption, setPostCaption] = useState(initial.postCaption);
+  const [hashtags, setHashtags] = useState(initial.hashtags.join(" "));
+  const [status, setStatus] = useState(initial.status);
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
+  const [rememberCam, setRememberCam] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [fxPreset, setFxPreset] = useState(VOICE_PRESETS[0].id);
+  const [fxIn, setFxIn] = useState<number | null>(null);
+  const [copied, setCopied] = useState("");
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const edlRef = useRef(edl);
+  useEffect(() => { edlRef.current = edl; }, [edl]);
+
+  const style = styles.find((s) => s.id === edl.captions.style_id) ?? styles[0];
+  const hookStyle = styles.find((s) => s.id === edl.hook?.style_id) ?? style;
+  const outDur = outputDuration(edl);
+  const dur = edl.source.end - edl.source.start;
+  const update = (f: (e: EDL) => EDL) => setEdl((e) => f(structuredClone(e)));
+  const localNow = () => (videoRef.current?.currentTime ?? edl.source.start) - edl.source.start;
+
+  // Playback loop: keep inside the window, skip cuts, apply voice FX speed, draw the layout.
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const v = videoRef.current, ctx = canvasRef.current?.getContext("2d"), e = edlRef.current;
+      if (v && ctx) {
+        const t = v.currentTime - e.source.start;
+        if (t < -0.05 || t > e.source.end - e.source.start) { v.currentTime = e.source.start; if (t > 0) v.pause(); }
+        const cut = e.cuts.find((c) => t >= c.from && t < c.to);
+        if (cut) v.currentTime = e.source.start + cut.to;
+        // shortcut: playbackRate changes tempo and pitch together; the render uses rubberband, so the preview is approximate.
+        const fx = e.voice_fx.find((f) => t >= f.from && t < f.to);
+        const tempo = fx ? VOICE_PRESETS.find((p) => p.id === fx.preset)?.tempo ?? 1 : 1;
+        const pitchy = fx && fx.preset !== "echo_dramatic" && fx.preset !== "radio" && fx.preset !== "bass_boost";
+        if (v.playbackRate !== tempo) v.playbackRate = tempo;
+        v.preservesPitch = !pitchy;
+        drawLayout(ctx, v, e, t);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  // Space toggles play when not typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || (e.target as HTMLElement).closest("input,textarea,select,button,[role=button]")) return;
+      e.preventDefault();
+      const v = videoRef.current;
+      if (v) void (v.paused ? v.play() : v.pause());
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Autosave (debounced).
+  const first = useRef(true);
+  const save = useCallback(async () => {
+    setSaveState("saving");
+    const r = await fetch(`/api/clips/${clipId}`, {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ edl, title, post_caption: postCaption, hashtags: hashtags.split(/\s+/).filter(Boolean), remember_cam_box: rememberCam }),
+    });
+    setSaveState(r.ok ? "saved" : "error");
+    return r.ok;
+  }, [clipId, edl, title, postCaption, hashtags, rememberCam]);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    const t = setTimeout(save, 800);
+    return () => clearTimeout(t);
+  }, [save]);
+
+  // Poll while rendering.
+  useEffect(() => {
+    if (status !== "rendering") return;
+    const t = setInterval(async () => {
+      const r = await fetch(`/api/clips/${clipId}/render`);
+      if (r.ok) setStatus((await r.json()).status);
+    }, 3000);
+    return () => clearInterval(t);
+  }, [status, clipId]);
+
+  async function render() {
+    if (!(await save())) return;
+    const r = await fetch(`/api/clips/${clipId}/render`, { method: "POST" });
+    if (r.ok) setStatus("rendering");
+  }
+
+  /** Trim to absolute VOD seconds [s, e]; shift every clip-local time and pull in context words. */
+  function trim(s: number, e: number) {
+    const min = timeline?.t0 ?? 0;
+    s = Math.max(min, Math.min(s, e - 5));
+    e = Math.max(s + 5, Math.min(e, s + 120));
+    update((x) => {
+      const old = x.source, d = s - old.start, nd = e - s;
+      const shift = <T extends { from: number; to: number }>(r: T): T => ({ ...r, from: Math.max(0, r.from - d), to: Math.min(nd, r.to - d) });
+      const kept = x.captions.words.map((w) => ({ ...w, s: w.s - d, e: w.e - d })).filter((w) => w.s >= 0 && w.s < nd);
+      const extra = (timeline?.words ?? []).filter((w) => w.s >= s && w.s < e && (w.s < old.start || w.s >= old.end))
+        .map((w) => ({ w: w.w, s: w.s - s, e: Math.min(nd, w.e - s) }));
+      x.captions.words = [...kept, ...extra].sort((a, b) => a.s - b.s);
+      x.cuts = x.cuts.map(shift).filter((r) => r.to > r.from);
+      x.voice_fx = x.voice_fx.map(shift).filter((r) => r.to > r.from);
+      x.zooms = x.zooms.map((z) => ({ ...z, at: z.at - d })).filter((z) => z.at >= 0 && z.at < nd);
+      x.source = { ...old, start: s, end: e };
+      return x;
+    });
+  }
+
+  function addFx(outT: number) {
+    if (fxIn === null) return;
+    const a = Math.min(fxIn, outT), b = Math.max(fxIn, outT);
+    if (b - a < 0.2) return;
+    update((x) => {
+      x.voice_fx = [...x.voice_fx.filter((f) => f.to <= a || f.from >= b), { preset: fxPreset, from: a, to: b }].sort((p, q) => p.from - q.from);
+      return x;
+    });
+    setFxIn(null);
+    fetch(`/api/clips/${clipId}/events`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "fx_added", data: { preset: fxPreset } }) });
+  }
+
+  function applyTrend() {
+    update((x) => {
+      if (trend?.styleId && styles.some((s) => s.id === trend.styleId)) {
+        x.captions.style_id = trend.styleId;
+        if (x.hook) x.hook.style_id = trend.styleId;
+      }
+      if (game && game.defaultLayout !== x.layout.type && (game.defaultLayout === "cam_only" || x.layout.cam_box)) {
+        x.layout = { ...x.layout, type: game.defaultLayout as LayoutType, cam_box: x.layout.cam_box ?? DEFAULT_CAM, game_box: x.layout.game_box ?? [0, 0, 1, 1] };
+      }
+      const pk = peak !== null ? peak - x.source.start : null;
+      if (trend?.voiceFx && VOICE_PRESETS.some((p) => p.id === trend.voiceFx) && !x.voice_fx.length && pk !== null && pk > 0) {
+        x.voice_fx = [{ preset: trend.voiceFx, from: Math.max(0, pk - 1), to: Math.min(dur, pk + 2) }];
+      }
+      return x;
+    });
+  }
+
+  const copy = async (label: string, text: string) => { await navigator.clipboard.writeText(text); setCopied(label); setTimeout(() => setCopied(""), 1500); };
+  const trendStyles = styles.filter((s) => s.trend);
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[300px_1fr]">
+      {/* Preview */}
+      <div className="space-y-3 lg:sticky lg:top-4 lg:self-start">
+        <div className="relative overflow-hidden rounded-xl bg-black" style={{ width: PW, height: PH }}>
+          <canvas ref={canvasRef} width={PW} height={PH} aria-label="Clip preview" />
+          {style && <CaptionOverlay videoRef={videoRef} edl={edl} style={style} hookStyle={hookStyle} />}
+          {!proxyUrl && <p className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted">Preview needs storage (R2) to be configured.</p>}
+        </div>
+        {proxyUrl && (
+          <video ref={videoRef} src={proxyUrl} crossOrigin="anonymous" className="hidden" playsInline preload="auto"
+            onLoadedMetadata={(e) => { e.currentTarget.currentTime = edl.source.start; }} />
+        )}
+        <div className="flex gap-2">
+          <button className="btn" onClick={() => { const v = videoRef.current; if (v) void (v.paused ? v.play() : v.pause()); }}>Play / pause</button>
+          <button className="btn" onClick={() => { if (videoRef.current) videoRef.current.currentTime = edl.source.start; }}>⟲ Start</button>
+        </div>
+        <p className={`text-xs ${outDur > 60 ? "text-red-400" : "text-muted"}`}>
+          Output {outDur.toFixed(1)}s {outDur > 60 && "(max 60s: trim or remove slow effects)"} · {saveState === "saving" ? "Saving…" : saveState === "error" ? "Save failed" : "Saved"}
+        </p>
+        <div className="card space-y-2">
+          {status === "rendered" ? (
+            <a className="btn-primary w-full" href={`/api/clips/${clipId}/download`}>Download MP4</a>
+          ) : (
+            <button className="btn-primary w-full" onClick={render} disabled={status === "rendering" || outDur > 60}>
+              {status === "rendering" ? "Rendering… (about a minute)" : status === "failed" ? "Render failed: try again" : "Render"}
+            </button>
+          )}
+          {status === "rendered" && <button className="btn w-full" onClick={render}>Re-render with changes</button>}
+        </div>
+      </div>
+
+      {/* Controls */}
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-bold">{title || "Untitled clip"}</h1>
+          {trend && <button className="btn ml-auto" onClick={applyTrend}>✨ Apply {game?.name} trend</button>}
+        </div>
+        {initial.reason && <p className="text-sm text-muted"><b className="text-text">Why we picked this:</b> {initial.reason}</p>}
+
+        {timeline && (
+          <section className="card space-y-2">
+            <span className="label">Trim · <span className="text-accent">score</span> · <span className="text-sky-400">chat</span> · audio</span>
+            <TimelineView videoRef={videoRef} timeline={timeline} edl={edl} onSeek={(abs) => { if (videoRef.current) videoRef.current.currentTime = abs; }} />
+            <div className="flex flex-wrap gap-2 text-sm">
+              <button className="btn" onClick={() => trim(edl.source.start + localNow(), edl.source.end)}>Set start at playhead</button>
+              <button className="btn" onClick={() => trim(edl.source.start, edl.source.start + localNow())}>Set end at playhead</button>
+              <button className="btn" onClick={() => trim(edl.source.start - 1, edl.source.end)} aria-label="Start 1 second earlier">◀ start</button>
+              <button className="btn" onClick={() => trim(edl.source.start + 1, edl.source.end)} aria-label="Start 1 second later">start ▶</button>
+              <button className="btn" onClick={() => trim(edl.source.start, edl.source.end - 1)} aria-label="End 1 second earlier">◀ end</button>
+              <button className="btn" onClick={() => trim(edl.source.start, edl.source.end + 1)} aria-label="End 1 second later">end ▶</button>
+            </div>
+            {edl.cuts.length > 0 && (
+              <p className="text-xs text-muted">
+                {edl.cuts.length} dead-air cut{edl.cuts.length > 1 ? "s" : ""} ·{" "}
+                <button className="underline" onClick={() => update((x) => ({ ...x, cuts: [] }))}>keep all pauses</button>
+              </p>
+            )}
+          </section>
+        )}
+
+        <section className="card grid gap-4 md:grid-cols-[1fr_auto]">
+          <div className="space-y-2">
+            <label htmlFor="layout" className="label">Layout</label>
+            <select id="layout" className="input" value={edl.layout.type}
+              onChange={(e) => update((x) => ({ ...x, layout: { ...x.layout, type: e.target.value as LayoutType, cam_box: x.layout.cam_box ?? DEFAULT_CAM, game_box: x.layout.game_box ?? [0, 0, 1, 1] } }))}>
+              {LAYOUTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+            {edl.layout.type === "bubble" && (
+              <label className="block text-sm">Focus
+                <input type="range" min={0} max={1} step={0.01} value={edl.layout.focus_x ?? 0.5} className="w-full"
+                  onChange={(e) => update((x) => ({ ...x, layout: { ...x.layout, focus_x: Number(e.target.value) } }))} />
+              </label>
+            )}
+            {edl.layout.type !== "blur_fill" && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={rememberCam} onChange={(e) => setRememberCam(e.target.checked)} />
+                Remember this facecam position for my channel
+              </label>
+            )}
+          </div>
+          {edl.layout.type !== "blur_fill" && proxyUrl && (
+            <div>
+              <span className="label">Facecam box</span>
+              <CamBoxEditor videoRef={videoRef} box={edl.layout.cam_box ?? DEFAULT_CAM}
+                onChange={(b) => update((x) => ({ ...x, layout: { ...x.layout, cam_box: b } }))} />
+            </div>
+          )}
+        </section>
+
+        <section className="card space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="label">Caption style</span>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={edl.captions.enabled} onChange={(e) => update((x) => { x.captions.enabled = e.target.checked; return x; })} />
+              Captions on
+            </label>
+          </div>
+          {trendStyles.length > 0 && <p className="text-xs text-accent">Trending in {game?.name} this week</p>}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+            {styles.map((s) => {
+              const css = captionCss(s, 160);
+              return (
+                <button key={s.id} aria-pressed={s.id === edl.captions.style_id}
+                  onClick={() => update((x) => { x.captions.style_id = s.id; if (x.hook) x.hook.style_id = s.id; return x; })}
+                  className={`relative h-20 overflow-hidden rounded-lg border bg-[#2b2b38] text-center ${s.id === edl.captions.style_id ? "border-accent" : "border-line"}`}>
+                  <span className="absolute inset-x-0 top-1/2 -translate-y-1/2" style={{ ...css, top: undefined }}>
+                    no <span style={{ color: s.highlight_fill }}>way</span>
+                  </span>
+                  <span className="absolute bottom-0.5 left-1 text-[10px] text-muted">{s.trend ? "🔥 " : ""}{s.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="card space-y-2">
+          <label htmlFor="hook" className="label">Hook text (first {edl.hook?.until ?? 2.5}s)</label>
+          <input id="hook" className="input" maxLength={80} value={edl.hook?.text ?? ""}
+            onChange={(e) => update((x) => { x.hook = { text: e.target.value, style_id: x.hook?.style_id ?? x.captions.style_id, until: x.hook?.until ?? 2.5 }; return x; })} />
+          {(edl.hook?.text.split(/\s+/).filter(Boolean).length ?? 0) > 7 && <p className="text-xs text-amber-400">Hooks work best at 7 words or fewer.</p>}
+          {trend?.hook && <p className="text-xs text-muted">Top hook pattern this week: <b>{trend.hook.value.replaceAll("_", " ")}</b>{trend.hook.examples?.[0] && <> e.g. “{trend.hook.examples[0].title}”</>}</p>}
+        </section>
+
+        <section className="card space-y-2">
+          <span className="label">Caption words · click to edit, ★ to emphasize</span>
+          <div className="flex max-h-48 flex-wrap gap-1 overflow-y-auto text-sm">
+            {edl.captions.words.map((w, i) => (
+              <span key={i} className="inline-flex items-center rounded border border-line">
+                {editing === i ? (
+                  <input autoFocus className="w-24 bg-bg px-1" defaultValue={w.w} aria-label="Edit word"
+                    onBlur={(e) => { const v = e.target.value.trim(); update((x) => { if (v) x.captions.words[i].w = v; else x.captions.words.splice(i, 1); return x; }); setEditing(null); }}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }} />
+                ) : (
+                  <button className={`px-1.5 py-0.5 ${w.emph ? "text-accent" : ""}`} onClick={() => setEditing(i)}
+                    onDoubleClick={() => { if (videoRef.current) videoRef.current.currentTime = edl.source.start + w.s; }}>{w.w}</button>
+                )}
+                <button aria-label={`Emphasize ${w.w}`} aria-pressed={!!w.emph} className={`px-1 text-xs ${w.emph ? "text-accent" : "text-muted"}`}
+                  onClick={() => update((x) => { x.captions.words[i].emph = !x.captions.words[i].emph; return x; })}>★</button>
+              </span>
+            ))}
+            {edl.captions.words.length === 0 && <span className="text-muted">No speech in this clip.</span>}
+          </div>
+        </section>
+
+        <section className="card space-y-2">
+          <span className="label">Voice effects</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <select className="input w-auto" value={fxPreset} onChange={(e) => setFxPreset(e.target.value)} aria-label="Voice effect">
+              {VOICE_PRESETS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            {fxIn === null ? (
+              <button className="btn" onClick={() => setFxIn(Math.max(0, localNow()))}>Mark in at playhead</button>
+            ) : (
+              <>
+                <span className="text-sm text-muted">from {fxIn.toFixed(1)}s</span>
+                <button className="btn-primary" onClick={() => addFx(Math.min(dur, localNow()))}>Mark out &amp; add</button>
+                <button className="btn" onClick={() => setFxIn(null)}>Cancel</button>
+              </>
+            )}
+            <button className="btn" onClick={() => update((x) => { x.voice_fx = [{ preset: fxPreset, from: 0, to: dur }]; return x; })}>Whole clip</button>
+          </div>
+          <ul className="space-y-1 text-sm">
+            {edl.voice_fx.map((f, i) => (
+              <li key={i} className="flex items-center gap-2">
+                <span className="rounded bg-[#b266ff33] px-2">{VOICE_PRESETS.find((p) => p.id === f.preset)?.name}</span>
+                {f.from.toFixed(1)}s – {f.to.toFixed(1)}s
+                <button className="text-muted underline" onClick={() => update((x) => { x.voice_fx.splice(i, 1); return x; })}>remove</button>
+              </li>
+            ))}
+          </ul>
+          <p className="text-xs text-muted">Effects apply to the full audio mix on that range. The preview is approximate; the render is exact.</p>
+        </section>
+
+        <section className="card space-y-3">
+          <span className="label">Post text</span>
+          <input className="input" aria-label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" />
+          <textarea className="input h-24" aria-label="Post caption" value={postCaption} onChange={(e) => setPostCaption(e.target.value)} placeholder="Post caption" />
+          <input className="input" aria-label="Hashtags" value={hashtags} onChange={(e) => setHashtags(e.target.value)} placeholder="#hashtags" />
+          <div className="flex gap-2">
+            <button className="btn" onClick={() => copy("caption", `${postCaption}\n\n${hashtags}`.trim())}>{copied === "caption" ? "Copied!" : "Copy caption + hashtags"}</button>
+            <button className="btn" onClick={() => copy("tags", hashtags)}>{copied === "tags" ? "Copied!" : "Copy hashtags"}</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

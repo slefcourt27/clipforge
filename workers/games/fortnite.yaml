@@ -1,0 +1,11 @@
+name: Fortnite
+slug: fortnite
+twitch_game_ids: ["33214"]
+keywords: ["victory royale", "dub", "boxed", "cranked", "zone", "sniped", "no build"]
+hud:
+  regions:
+    - {name: center_banner, box: [0.25, 0.2, 0.5, 0.2]}
+    - {name: elim_feed, box: [0.0, 0.55, 0.3, 0.25]}
+  terms: ["VICTORY ROYALE", "ELIMINATED", "KNOCKED"]
+length: {min: 15, max: 45, target: [20, 35]}
+hashtags: ["#fortnite", "#fortniteclips", "#fortnitebr"]

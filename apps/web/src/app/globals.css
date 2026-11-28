@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0b0b10;
+  --panel: #15151d;
+  --line: #2a2a36;
+  --text: #ececf1;
+  --muted: #9a9aa8;
+  --accent: #a3ff12;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+@utility btn { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-panel px-4 py-2 text-sm font-medium hover:border-muted disabled:opacity-50; }
+@utility btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-lg border border-accent bg-accent px-4 py-2 text-sm font-medium text-black hover:brightness-110 disabled:opacity-50; }
+@utility card { @apply rounded-xl border border-line bg-panel p-4; }
+@utility input { @apply w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-accent; }
+@utility label { @apply mb-1 block text-xs font-semibold uppercase tracking-wide text-muted; }
+
+@keyframes pop { from { transform: scale(0.8); } to { transform: scale(1); } }
+@keyframes bounce-in { from { transform: translateY(16px); } to { transform: translateY(0); } }
+.anim-pop { display: inline-block; animation: pop 100ms ease-out; }
+.anim-bounce { animation: bounce-in 120ms ease-out; }

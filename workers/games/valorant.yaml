@@ -1,0 +1,12 @@
+name: Valorant
+slug: valorant
+twitch_game_ids: ["516575"]
+keywords: ["ace", "clutch", "one tap", "spike", "defuse", "ult", "flick", "1v", "op"]
+hud:
+  regions:
+    - {name: killfeed, box: [0.72, 0.08, 0.28, 0.25]}
+    - {name: banner, box: [0.3, 0.6, 0.4, 0.15]}
+  terms: ["ACE", "CLUTCH", "THRIFTY", "FLAWLESS", "TEAM ACE"]
+vocab: ["Jett", "Reyna", "Sage", "Phoenix", "Sova", "Omen", "Raze", "Killjoy", "Cypher", "Viper", "Breach", "Skye", "Yoru", "Astra", "KAY/O", "Chamber", "Neon", "Fade", "Harbor", "Gekko", "Deadlock", "Iso", "Clove", "Vyse", "Tejo", "Waylay"]
+length: {min: 15, max: 45, target: [20, 35]}
+hashtags: ["#valorant", "#valorantclips", "#valoranthighlights"]

@@ -1,0 +1,12 @@
+name: League of Legends
+slug: league-of-legends
+twitch_game_ids: ["21779"]
+keywords: ["baron", "steal", "penta", "pentakill", "quadra", "outplay", "flash", "ult", "dragon", "elder", "backdoor", "ff"]
+hud:
+  # Fractions of the frame [x, y, w, h]. Announcer banners sit top-center; kill feed top-right.
+  regions:
+    - {name: announcer, box: [0.3, 0.12, 0.4, 0.12]}
+    - {name: killfeed, box: [0.78, 0.18, 0.22, 0.3]}
+  terms: ["DOUBLE KILL", "TRIPLE KILL", "QUADRA KILL", "PENTAKILL", "SHUTDOWN", "ACE", "BARON", "DRAGON", "LEGENDARY"]
+vocab_source: ddragon   # shortcut: Data Dragon champion/item names not pulled yet; add to vocab at ingest when wired
+hashtags: ["#leagueoflegends", "#lol", "#leagueclips", "#riotgames"]

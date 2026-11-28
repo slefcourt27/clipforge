@@ -1,0 +1,17 @@
+{
+  "name": "clipforge",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "db:migrate": "npm run db:migrate -w web",
+    "test": "npm test -w web && .venv/bin/pytest workers/tests -q",
+    "worker": ".venv/bin/python -m workers.local",
+    "seed": ".venv/bin/python -m workers.seed",
+    "check-keys": "set -a && . ./.env && set +a && .venv/bin/python -m workers.check_env"
+  }
+}

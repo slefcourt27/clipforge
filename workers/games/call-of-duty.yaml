@@ -1,0 +1,11 @@
+name: Call of Duty
+slug: call-of-duty
+twitch_game_ids: ["512710", "1678052513"]
+keywords: ["nuke", "quad", "trickshot", "gulag", "wipe", "beamed", "sniped"]
+hud:
+  regions:
+    - {name: killfeed, box: [0.0, 0.6, 0.3, 0.25]}
+    - {name: medals, box: [0.35, 0.25, 0.3, 0.2]}
+  terms: ["VICTORY", "WARZONE VICTORY", "SQUAD WIPE", "KILLSTREAK"]
+length: {min: 15, max: 45, target: [20, 35]}
+hashtags: ["#warzone", "#callofduty", "#cod"]

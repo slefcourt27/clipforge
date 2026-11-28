@@ -1,0 +1,9 @@
+# Defaults every game inherits. Per-game files override any key.
+weights: {chat: 0.35, gameplay: 0.25, audio: 0.2, speech: 0.2}
+length: {min: 15, max: 60, target: [25, 40]}
+default_layout: split
+keywords: ["no way", "let's go", "lets go", "oh my god", "what", "clip that", "are you kidding", "bro"]
+hud: {regions: [], terms: []}
+vocab: []
+hashtags: ["#gaming", "#twitch", "#streamer", "#fyp"]
+emotes: {}

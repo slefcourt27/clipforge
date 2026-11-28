@@ -1,0 +1,9 @@
+name: Minecraft
+slug: minecraft
+twitch_game_ids: ["27471"]
+keywords: ["creeper", "diamonds", "lava", "nether", "ender dragon", "mlg", "water bucket"]
+hud:
+  regions:
+    - {name: chat_death, box: [0.0, 0.6, 0.5, 0.3]}
+  terms: ["YOU DIED", "WAS SLAIN", "FELL FROM"]
+hashtags: ["#minecraft", "#minecraftclips", "#minecraftmemes"]

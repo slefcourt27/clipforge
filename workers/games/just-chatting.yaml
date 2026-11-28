@@ -1,0 +1,9 @@
+name: Just Chatting
+slug: just-chatting
+twitch_game_ids: ["509658"]
+# No HUD: weight chat, speech and face more.
+weights: {chat: 0.4, speech: 0.35, audio: 0.2, gameplay: 0.05}
+default_layout: cam_only
+hud: {regions: [], terms: []}
+length: {min: 15, max: 60, target: [25, 45]}
+hashtags: ["#justchatting", "#twitchclips", "#streamer"]

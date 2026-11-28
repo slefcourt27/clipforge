@@ -1,0 +1,16 @@
+node_modules/
+.next/
+.env
+.env.local
+apps/web/.env.local
+.venv/
+__pycache__/
+workers/.fonts/
+*.pyc
+.DS_Store
+eval/vods/
+workers/.fonts/
+.env.*
+!.env.example
+*.tsbuildinfo
+.next/

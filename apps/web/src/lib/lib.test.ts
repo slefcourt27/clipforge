@@ -1,0 +1,53 @@
+import { captionLines, outputDuration, type EDL } from "@clipforge/shared";
+import { describe, expect, it } from "vitest";
+import { decrypt, encrypt } from "./crypto";
+import { edlSchema } from "./edl";
+import { parseTwitchDuration } from "./platforms";
+import { parseVodUrl } from "./vod-url";
+
+const edl: EDL = {
+  source: { vod_id: "v", start: 100, end: 130 },
+  layout: { type: "split", cam_box: [0, 0, 0.3, 0.3], game_box: [0, 0, 1, 1] },
+  cuts: [{ from: 10, to: 11 }],
+  zooms: [],
+  hook: null,
+  captions: { style_id: "bold_pop_yellow", enabled: true, words: [
+    { w: "he", s: 9.5, e: 9.8 }, { w: "cut", s: 10.2, e: 10.5 }, { w: "after", s: 11.2, e: 11.5 }] },
+  voice_fx: [{ preset: "slow_deep", from: 20, to: 24 }],
+  audio: { target_lufs: -14 },
+};
+
+describe("shared timing (must match workers/render/timeline.py)", () => {
+  it("output duration accounts for cuts and tempo", () => {
+    expect(outputDuration(edl)).toBeCloseTo(30 - 1 + 4 * (1.6 - 1), 5);
+  });
+  it("caption lines drop cut words and never span a cut", () => {
+    expect(captionLines(edl.captions.words, 3, edl.cuts).map((l) => l.map((w) => w.w))).toEqual([["he"], ["after"]]);
+  });
+});
+
+describe("vod urls", () => {
+  it("parses twitch and kick, rejects others", () => {
+    expect(parseVodUrl("twitch.tv/videos/123?t=5")).toMatchObject({ platform: "twitch", videoId: "123" });
+    expect(parseVodUrl("https://kick.com/Bob/videos/0f1e2d3c-4b5a-6978-8091-a2b3c4d5e6f7")).toMatchObject({ platform: "kick", channel: "bob" });
+    expect(parseVodUrl("https://youtube.com/watch?v=1")).toBeNull();
+  });
+  it("twitch duration", () => expect(parseTwitchDuration("3h2m10s")).toBe(10930));
+});
+
+describe("token encryption", () => {
+  it("round-trips and detects tampering", () => {
+    process.env.AUTH_SECRET = "test-secret";
+    const c = encrypt('{"access_token":"x"}');
+    expect(decrypt(c)).toBe('{"access_token":"x"}');
+    const [iv, tag, data] = c.split(".");
+    expect(() => decrypt([iv, tag, data.slice(0, -2) + "AA"].join("."))).toThrow();
+  });
+});
+
+describe("edl schema", () => {
+  it("accepts a valid EDL and rejects oversized windows", () => {
+    expect(edlSchema.safeParse(edl).success).toBe(true);
+    expect(edlSchema.safeParse({ ...edl, source: { vod_id: "v", start: 0, end: 500 } }).success).toBe(false);
+  });
+});

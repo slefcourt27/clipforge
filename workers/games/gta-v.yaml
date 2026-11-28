@@ -1,0 +1,12 @@
+name: GTA V
+slug: gta-v
+twitch_game_ids: ["32982"]
+keywords: ["cops", "wasted", "busted", "chase", "pit", "heist", "officer", "bank", "rp", "nopixel"]
+hud:
+  regions:
+    - {name: center_banner, box: [0.2, 0.35, 0.6, 0.25]}
+    - {name: wanted, box: [0.75, 0.02, 0.25, 0.1]}
+  terms: ["WASTED", "BUSTED", "MISSION PASSED", "MISSION FAILED"]
+vocab: ["Los Santos", "Vinewood", "Sandy Shores", "Paleto", "Pillbox", "MRPD", "Legion Square"]
+length: {min: 15, max: 60, target: [30, 50]}
+hashtags: ["#gtarp", "#gta5", "#gtav", "#gtaonline"]

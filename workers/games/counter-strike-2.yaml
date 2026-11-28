@@ -1,0 +1,10 @@
+name: Counter-Strike 2
+slug: counter-strike-2
+twitch_game_ids: ["32399"]
+keywords: ["ace", "clutch", "one deag", "awp", "headshot", "eco", "ninja defuse", "1v"]
+hud:
+  regions:
+    - {name: killfeed, box: [0.72, 0.05, 0.28, 0.2]}
+  terms: ["ACE", "CLUTCH"]
+length: {min: 15, max: 45, target: [20, 35]}
+hashtags: ["#cs2", "#counterstrike", "#csgo"]
