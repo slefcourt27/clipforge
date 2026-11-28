@@ -12,8 +12,9 @@ base = (
     # Debian's ffmpeg is built with libass and librubberband.
     .apt_install("ffmpeg", "curl", "fontconfig", "libgl1", "libglib2.0-0")
     # uv resolves this set quickly; plain fastapi is enough for the asgi endpoint (the [standard] extra
-    # drags in CLI tooling that made pip's resolver give up). mediapipe 0.10.14 needs numpy < 2.
-    .uv_pip_install("numpy<2", "pyyaml", "httpx", "psycopg[binary]", "boto3", "anthropic", "pyarrow", "yt-dlp",
+    # drags in CLI tooling that made pip's resolver give up). mediapipe 0.10.14 needs numpy < 2,
+    # and pyarrow 18+ needs numpy 2.
+    .uv_pip_install("numpy<2", "pyyaml", "httpx", "psycopg[binary]", "boto3", "anthropic", "pyarrow<18", "yt-dlp",
                     "mediapipe==0.10.14", "fastapi")
     .add_local_file("infra/fonts.sh", "/root/fonts.sh", copy=True)
     .run_commands("bash /root/fonts.sh /fonts")

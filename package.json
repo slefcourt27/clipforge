@@ -12,6 +12,7 @@
     "test": "npm test -w web && .venv/bin/pytest workers/tests -q",
     "worker": ".venv/bin/python -m workers.local",
     "seed": ".venv/bin/python -m workers.seed",
-    "check-keys": "set -a && . ./.env && set +a && .venv/bin/python -m workers.check_env"
+    "check-keys": "set -a && . ./.env && set +a && .venv/bin/python -m workers.check_env",
+    "modal:check": "export $(grep -E \"^MODAL_TOKEN_(ID|SECRET)=\" .env | xargs) \\&\\& .venv/bin/modal run workers/modal_check.py"
   }
 }

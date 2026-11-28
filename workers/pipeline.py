@@ -307,7 +307,7 @@ def analyze(job, gpu):
             raw[a:b] = r
             for f, arr in fams.items():
                 fams_all.setdefault(f, np.zeros(n))[a:b] = arr
-        _save_parquet(vod_id, feats, raw, lag)
+        _try(_save_parquet, vod_id, feats, raw, lag)  # tuning data only; never worth failing a video over
 
         length = main_game["length"]
         wins = build_windows(raw, sentence_starts=sent_starts, sentence_ends=sent_ends, scene_cuts=scene_cuts,
