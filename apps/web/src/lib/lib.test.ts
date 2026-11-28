@@ -51,3 +51,14 @@ describe("edl schema", () => {
     expect(edlSchema.safeParse({ ...edl, source: { vod_id: "v", start: 0, end: 500 } }).success).toBe(false);
   });
 });
+
+import { checkUpload } from "./uploads";
+describe("upload validation", () => {
+  const ok = { filename: "clip.mp4", contentType: "video/mp4", size: 1000, durationS: 120 };
+  it("accepts a normal mp4 and maps the extension", () => expect(checkUpload(ok)).toEqual({ ext: "mp4" }));
+  it("rejects other types, oversize and missing length", () => {
+    expect(checkUpload({ ...ok, contentType: "application/zip" })).toHaveProperty("error");
+    expect(checkUpload({ ...ok, size: 5 * 1024 ** 3 })).toHaveProperty("error");
+    expect(checkUpload({ ...ok, durationS: Number.NaN })).toHaveProperty("error");
+  });
+});

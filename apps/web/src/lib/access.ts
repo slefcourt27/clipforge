@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { PLANS, type PlanId } from "@/lib/plans";
 
@@ -25,4 +25,21 @@ export async function hoursLeft(user: { id: string; plan: PlanId; extraHours: st
   const [u] = await db.select({ used: schema.usage.hoursProcessed }).from(schema.usage)
     .where(and(eq(schema.usage.userId, user.id), eq(schema.usage.period, sql`to_char(now(), 'YYYY-MM')`)));
   return PLANS[user.plan].hours + Number(user.extraHours) - Number(u?.used ?? 0);
+}
+
+const MAX_PER_HOUR = 5;
+
+/** Shared guardrails for new VODs and uploads: hourly rate limit (spec 15) and plan hour cap (spec 12).
+ *  Returns an error Response, or null when the user may proceed. */
+export async function quotaError(user: { id: string; plan: PlanId; extraHours: string }, durationS: number) {
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(vods)
+    .innerJoin(channels, eq(channels.id, vods.channelId))
+    .where(and(eq(channels.userId, user.id), gt(vods.createdAt, sql`now() - interval '1 hour'`)));
+  if (n >= MAX_PER_HOUR) return Response.json({ error: "Too many videos this hour. Try again later." }, { status: 429 });
+  const left = await hoursLeft(user);
+  const hours = durationS / 3600;
+  if (left <= 0 || hours > left) {
+    return Response.json({ error: `This video is ${hours.toFixed(1)} h and you have ${Math.max(0, left).toFixed(1)} h left this month.`, upgrade: true }, { status: 402 });
+  }
+  return null;
 }

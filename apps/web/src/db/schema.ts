@@ -4,7 +4,7 @@ import {
   boolean, doublePrecision, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 
-export const platform = pgEnum("platform", ["twitch", "kick"]);
+export const platform = pgEnum("platform", ["twitch", "kick", "upload"]);
 export const plan = pgEnum("plan", ["free", "creator", "pro", "team"]);
 export const vodStatus = pgEnum("vod_status", ["queued", "ingesting", "analyzing", "ranking", "ready", "failed"]);
 export const clipStatus = pgEnum("clip_status", ["draft", "rendering", "rendered", "failed"]);

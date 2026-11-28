@@ -10,7 +10,7 @@ export default function Home() {
           vertical clips with trending captions, hooks and hashtags, ready for TikTok, Reels and Shorts.
         </p>
         <div className="flex gap-3">
-          <Link href="/signin" className="btn-primary">Start free: 2 hours a month</Link>
+          <Link href="/signin" className="btn-primary">Start free: 8 hours a month</Link>
           <Link href="/pricing" className="btn">Pricing</Link>
         </div>
       </section>

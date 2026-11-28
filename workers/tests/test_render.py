@@ -131,3 +131,22 @@ def test_real_render(tmp_path, layout):
     v = next(s for s in info["streams"] if "width" in s)
     assert (v["width"], v["height"]) == (1080, 1920)
     assert float(info["format"]["duration"]) == pytest.approx(output_duration(segs), abs=0.3)
+
+
+@pytest.mark.skipif(not _has_filters("rubberband", "subtitles"), reason="needs ffmpeg-full")
+def test_upload_media_steps(tmp_path, monkeypatch):
+    from workers.ingest import media
+    monkeypatch.setattr(media, "FFMPEG", FFMPEG)
+    monkeypatch.setattr(media, "FFPROBE", str(Path(FFMPEG).with_name("ffprobe")))
+    src = tmp_path / "up.mov"
+    subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=40",
+                    "-f", "lavfi", "-i", "sine=frequency=300:duration=40", "-shortest", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", str(src)], check=True)
+    assert media.probe_duration(str(src)) == pytest.approx(40, abs=0.2)
+    media.upload_audio(str(src), str(tmp_path / "a.wav"))
+    media.upload_proxy(str(src), str(tmp_path / "p.mp4"))
+    assert media.probe_fps(str(tmp_path / "p.mp4")) == pytest.approx(30)
+    off = media.cut_section(str(src), 20.0, 30.0, str(tmp_path / "cut.mp4"), max_height=720)
+    assert off == -5.0                                           # file starts 5 s (the pad) before the clip
+    assert media.probe_duration(str(tmp_path / "cut.mp4")) == pytest.approx(20, abs=0.2)
+    assert media.cut_section(str(src), 2.0, 12.0, str(tmp_path / "early.mp4")) == -2.0  # pad clipped at 0

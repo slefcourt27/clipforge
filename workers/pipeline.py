@@ -55,6 +55,10 @@ def friendly_error(e: Exception) -> str:
     s = str(e)
     if "not found or not public" in s:
         return "We couldn't find that VOD. It may be private, deleted or still processing on Twitch/Kick."
+    if "original" in s and ("404" in s or "Not Found" in s or "NoSuchKey" in s):
+        return "The uploaded video has been deleted (we keep originals for 7 days). Upload it again to render."
+    if "longer than its file reported" in s:
+        return s
     if "yt-dlp" in s:
         return "Downloading the VOD failed. If it was just published, wait a few minutes and retry."
     if "DEEPGRAM" in s or "deepgram" in s:
@@ -79,6 +83,8 @@ def ingest(job, gpu):
         and not os.environ.get("MODAL_TASK_ID")
     meta: dict = {"admin_test": True} if admin_test else {}
 
+    if platform == "upload":
+        return ingest_upload(vod, meta)
     if platform == "twitch":
         v = twitch.video(vid)
         if v["user_id"] != vod["platform_user_id"] and not admin_test:
@@ -139,6 +145,42 @@ def ingest(job, gpu):
     next_id = db.enqueue("analyze", {"vod_id": vod_id}, vod_id)
     _dispatch(next_id)
     return {"next": next_id, "game_segments": segs}, 0.0
+
+
+def ingest_upload(vod: dict, meta: dict):
+    vod_id = str(vod["id"])
+    up = vod["meta"] or {}
+    with tempfile.TemporaryDirectory() as d:
+        src, wav, opus, proxy, chat_path = (f"{d}/original", f"{d}/a.wav", f"{d}/a.opus", f"{d}/p.mp4", f"{d}/chat.jsonl.gz")
+        storage.download(up["upload_key"], src)
+        dur = media.probe_duration(src)
+        if dur > up.get("declared_duration_s", 0) + 300:  # browser under-reported the length to dodge the hour cap
+            raise ValueError("The video is longer than its file reported. Re-export it and upload again.")
+        with ThreadPoolExecutor(2) as ex:
+            for f in [ex.submit(media.upload_audio, src, wav), ex.submit(media.upload_proxy, src, proxy)]:
+                f.result()
+        subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-i", wav, "-c:a", "libopus", "-b:a", "32k", opus], check=True)
+        with gzip.open(chat_path, "wt"):
+            pass  # uploads have no chat replay; analysis treats the chat family as silent
+        prefix = f"vods/{vod_id}"
+        storage.upload(opus, f"{prefix}/audio.opus", "audio/ogg")
+        storage.upload(proxy, f"{prefix}/proxy.mp4", "video/mp4")
+        storage.upload(chat_path, f"{prefix}/chat.jsonl.gz", "application/gzip")
+        fps = media.probe_fps(proxy)
+
+    n = int(dur)
+    segs = [{"start": 0, "end": n, "game_slug": up.get("game_slug") or None}]
+    hours = round(dur / 3600, 3)
+    db.set_vod(vod_id, duration_s=n, game_segments=segs, meta={**up, **meta, "native_clips": [], "proxy_fps": fps},
+               r2_audio_key=f"vods/{vod_id}/audio.opus", r2_proxy_key=f"vods/{vod_id}/proxy.mp4",
+               r2_chat_key=f"vods/{vod_id}/chat.jsonl.gz", hours_billed=hours, status="analyzing", stage="chat")
+    db.run("insert into usage (user_id, period, hours_processed, renders) "
+           "select c.user_id, to_char(now(),'YYYY-MM'), %s, 0 from vods v join channels c on c.id=v.channel_id where v.id=%s "
+           "on conflict (user_id, period) do update set hours_processed = usage.hours_processed + excluded.hours_processed",
+           hours, vod_id)
+    next_id = db.enqueue("analyze", {"vod_id": vod_id}, vod_id)
+    _dispatch(next_id)
+    return {"next": next_id, "duration_s": dur}, 0.0
 
 
 def _dispatch(job_id: str):
@@ -412,7 +454,13 @@ def render(job, gpu):
 
     with tempfile.TemporaryDirectory() as d:
         src, ass, out, thumb = f"{d}/src.mp4", f"{d}/c.ass", f"{d}/out.mp4", f"{d}/t.jpg"
-        off = media.download_section(url, edl["source"]["start"], edl["source"]["end"], src, 720 if free else 1080)
+        vm = clip["vod_meta"] or {}
+        if vm.get("upload_key"):
+            # Seeks over HTTP range requests, so only the clip's part of the original is read.
+            off = media.cut_section(storage.signed_url(vm["upload_key"], 3600), edl["source"]["start"],
+                                    edl["source"]["end"], src, 720 if free else 1080)
+        else:
+            off = media.download_section(url, edl["source"]["start"], edl["source"]["end"], src, 720 if free else 1080)
         fps = media.probe_fps(src)
         style = known[edl["captions"]["style_id"]]
         hook_style = known.get((edl.get("hook") or {}).get("style_id"), style)
@@ -458,11 +506,16 @@ def cleanup(job, gpu):
     for v in old:
         for k in ("audio.opus", "proxy.mp4", "chat.jsonl.gz", "words.json.gz"):
             storage.client().delete_object(Bucket=storage.bucket(), Key=f"vods/{v['id']}/{k}")
+        storage.delete_prefix(f"vods/{v['id']}/original")
         db.set_vod(str(v["id"]), r2_audio_key=None, r2_proxy_key=None)
     stale = db.all_("select id from clips where r2_mp4_key is not null and not saved and rendered_at < now() - interval '30 days'")
     for c in stale:
         storage.delete_prefix(f"clips/{c['id']}/")
         db.run("update clips set r2_mp4_key=null, status='draft' where id=%s", c["id"])
+    abandoned = db.all_("select id from vods where stage='uploading' and created_at < now() - interval '1 day'")
+    for v in abandoned:  # upload started but never completed
+        storage.delete_prefix(f"vods/{v['id']}/")
+        db.run("delete from vods where id=%s", v["id"])
     db.run("update trend_reports set status='published' where status='draft' and created_at < now() - interval '24 hours'")
     return {"vods": len(old), "clips": len(stale)}, 0.0
 

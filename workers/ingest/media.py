@@ -45,3 +45,28 @@ def probe_fps(path: str) -> float:
               "-of", "csv=p=0", path])
     n, d = r.stdout.strip().split("/")
     return float(n) / float(d or 1)
+
+
+# ---- Uploaded files (already in R2): ffmpeg instead of yt-dlp. `src` may be a local path or a signed URL.
+
+def probe_duration(src: str) -> float:
+    r = _run([FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", src])
+    return float(r.stdout.strip())
+
+
+def upload_audio(src: str, out_wav: str):
+    _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000", out_wav])
+
+
+def upload_proxy(src: str, out_mp4: str):
+    _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vf", "scale=-2:360", "-c:v", "libx264",
+          "-preset", "veryfast", "-crf", "28", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", out_mp4])
+
+
+def cut_section(src: str, start: float, end: float, out_mp4: str, max_height: int = 1080) -> float:
+    """Exact (re-encoded) cut of one clip window plus pad; returns src_offset like download_section."""
+    a = max(0.0, start - PAD_S)
+    _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}", "-i", src, "-t", f"{end + PAD_S - a:.3f}",
+          "-vf", f"scale=-2:'min({max_height},ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+          "-c:a", "aac", "-b:a", "192k", out_mp4])
+    return -(start - a)

@@ -5,7 +5,7 @@ import { PLANS } from "@/lib/plans";
 import { billingLive } from "@/lib/stripe";
 
 const FEATURES: Record<string, string[]> = {
-  free: ["2 stream hours / month", "720p", "Watermark", "7-day storage"],
+  free: ["8 stream hours / month", "720p", "Watermark", "7-day storage"],
   creator: ["20 stream hours / month", "1080p, no watermark", "Trend styles", "Voice effects"],
   pro: ["60 stream hours / month", "Priority queue", "60 fps", "Everything in Creator"],
 };
