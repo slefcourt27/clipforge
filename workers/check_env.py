@@ -96,7 +96,9 @@ def stripe():
 
 
 def modal():
-    need("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+    tid, sec = need("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")
+    if not (tid.startswith("ak-") and sec.startswith("as-")):
+        raise ValueError("token ID should start with ak- and secret with as- (Modal → Settings → API Tokens)")
     url = os.environ.get("MODAL_ENQUEUE_URL")
     if not url:
         return "tokens set; deploy then set MODAL_ENQUEUE_URL (until then the local worker runs jobs)"
