@@ -19,7 +19,17 @@ base = (
     .run_commands("bash /root/fonts.sh /fonts")
     .env({"FONTS_DIR": "/fonts", "PYTHONPATH": "/root"})
 )
-gpu_image = base.uv_pip_install("torch", "torchaudio", "librosa", "panns-inference", "paddlepaddle-gpu", "paddleocr<3")
+gpu_image = (
+    base.uv_pip_install("torch", "torchaudio", "librosa", "panns-inference", "paddlepaddle-gpu", "paddleocr<3")
+    # panns_inference fetches these with wget on first import (not installed); bake them in instead.
+    .run_commands(
+        "mkdir -p /root/panns_data",
+        "curl -fsSL -o /root/panns_data/class_labels_indices.csv "
+        "https://storage.googleapis.com/us_audioset/youtube_corpus/v1/csv/class_labels_indices.csv",
+        "curl -fsSL -o /root/panns_data/Cnn14_DecisionLevelMax.pth "
+        "'https://zenodo.org/record/3987831/files/Cnn14_DecisionLevelMax_mAP%3D0.385.pth?download=1'",
+    )
+)
 
 
 def _src(img):

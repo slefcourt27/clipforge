@@ -232,7 +232,8 @@ def analyze(job, gpu):
         # Audio.
         db.set_stage(vod_id, "audio")
         audio_f = {"loudness": audio.loudness(wav, n), "voice_energy_delta": audio.voice_energy_delta(rms)}
-        events = gpu.audio_events(vod["r2_audio_key"], n) if gpu else _try(audio.audio_events, wav, n, device="cpu")
+        # GPU signals are extras: a failure there drops them instead of failing the whole video.
+        events = _try(gpu.audio_events, vod["r2_audio_key"], n) if gpu else _try(audio.audio_events, wav, n, device="cpu")
         if events:
             audio_f["audio_events"] = np.max([np.asarray(v) for v in events.values()], axis=0)
 
@@ -279,7 +280,7 @@ def analyze(job, gpu):
         for s in segs:
             g = games.by_slug(s.get("game_slug"))
             secs = [t for t in hot if s["start"] <= t < s["end"]]
-            res = gpu.hud_events(vod["r2_proxy_key"], secs, g["hud"]["regions"], g["hud"]["terms"], n) if gpu \
+            res = _try(gpu.hud_events, vod["r2_proxy_key"], secs, g["hud"]["regions"], g["hud"]["terms"], n) if gpu \
                 else _try(gameplay.hud_events, proxy, secs, g["hud"]["regions"], g["hud"]["terms"], n)
             if res:
                 arr, hits = res
