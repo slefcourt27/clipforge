@@ -50,8 +50,9 @@ def finish_job(job_id: str, result=None, cost_usd: float = 0.0):
         j(result), cost_usd, job_id)
 
 
-def fail_job(job_id: str, error: str):
-    run("update jobs set status='failed', result=%s, finished_at=now() where id=%s", j({"error": error}), job_id)
+def fail_job(job_id: str, error: str, llm_usd: float = 0.0, error_kind: str | None = None):
+    result = {"error": error, "llm_usd": llm_usd, **({"error_kind": error_kind} if error_kind else {})}
+    run("update jobs set status='failed', result=%s, finished_at=now() where id=%s", j(result), job_id)
 
 
 def enqueue(type_: str, payload: dict, vod_id: str | None = None) -> str:

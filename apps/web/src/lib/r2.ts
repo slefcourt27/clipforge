@@ -1,4 +1,7 @@
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, GetObjectCommand,
+  HeadObjectCommand, S3Client, UploadPartCommand,
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 let client: S3Client | null = null;
@@ -9,10 +12,28 @@ const s3 = () =>
     credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID!, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY! },
   }));
 
-/** One-time browser upload URL, bound to this key, content type and exact size. */
-export async function signedPutUrl(key: string, contentType: string, size: number) {
-  return getSignedUrl(s3(), new PutObjectCommand({ Bucket: process.env.R2_BUCKET!, Key: key, ContentType: contentType, ContentLength: size }),
-    { expiresIn: 3600, signableHeaders: new Set(["content-type", "content-length"]) });
+/** Starts a multipart upload and signs one browser PUT URL per part, each bound to its exact size.
+ *  URLs last 24 h so very large files on slow connections can finish. */
+export async function signedMultipartUpload(key: string, contentType: string, size: number, partBytes: number) {
+  const bucket = process.env.R2_BUCKET!;
+  const { UploadId } = await s3().send(new CreateMultipartUploadCommand({ Bucket: bucket, Key: key, ContentType: contentType }));
+  const count = Math.ceil(size / partBytes);
+  const partUrls = await Promise.all(Array.from({ length: count }, (_, i) => {
+    const len = Math.min(partBytes, size - i * partBytes);
+    return getSignedUrl(s3(), new UploadPartCommand({ Bucket: bucket, Key: key, UploadId, PartNumber: i + 1, ContentLength: len }),
+      { expiresIn: 24 * 3600, signableHeaders: new Set(["content-length"]) });
+  }));
+  return { uploadId: UploadId!, partUrls };
+}
+
+export async function completeMultipartUpload(key: string, uploadId: string, parts: { PartNumber: number; ETag: string }[]) {
+  await s3().send(new CompleteMultipartUploadCommand({
+    Bucket: process.env.R2_BUCKET!, Key: key, UploadId: uploadId, MultipartUpload: { Parts: parts },
+  }));
+}
+
+export async function abortMultipartUpload(key: string, uploadId: string) {
+  await s3().send(new AbortMultipartUploadCommand({ Bucket: process.env.R2_BUCKET!, Key: key, UploadId: uploadId })).catch(() => {});
 }
 
 /** Size of a stored object, or null if it isn't there. */

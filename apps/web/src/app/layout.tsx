@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { auth } from "@/auth";
+import { auth, isAdminEmail } from "@/auth";
+import { CreditAlert } from "@/components/CreditAlert";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -21,6 +22,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <link rel="stylesheet" href={FONTS} />
       </head>
       <body className="min-h-screen">
+        {isAdminEmail(session?.user?.email) && <CreditAlert />}
         <header className="border-b border-line">
           <nav className="mx-auto flex max-w-6xl items-center gap-5 px-4 py-3 text-sm">
             <Link href="/" className="text-base font-black tracking-tight">Clip<span className="text-accent">Forge</span></Link>

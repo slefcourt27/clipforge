@@ -1,5 +1,6 @@
 import { and, eq, gt, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
+import { creditStatus } from "@/lib/credit";
 import { PLANS, type PlanId } from "@/lib/plans";
 
 const { vods, channels, clips } = schema;
@@ -36,6 +37,10 @@ export async function quotaError(user: { id: string; plan: PlanId; extraHours: s
     .innerJoin(channels, eq(channels.id, vods.channelId))
     .where(and(eq(channels.userId, user.id), gt(vods.createdAt, sql`now() - interval '1 hour'`)));
   if (n >= MAX_PER_HOUR) return Response.json({ error: "Too many videos this hour. Try again later." }, { status: 429 });
+  // Out of Anthropic credit: don't take (and bill hours for) videos we can't analyze.
+  if ((await creditStatus()).exhausted) {
+    return Response.json({ error: "Clip finding is paused for a moment. Try again a little later." }, { status: 503 });
+  }
   const left = await hoursLeft(user);
   const hours = durationS / 3600;
   if (left <= 0 || hours > left) {

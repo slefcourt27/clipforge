@@ -9,13 +9,31 @@ from workers.env import need
 PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0)}
 
 
+# Estimated Claude spend in the current job, whatever Cost object the call used. pipeline.run resets it
+# per job and saves it as jobs.result.llm_usd; the web app sums that to warn before prepaid credit runs out.
+JOB_SPEND = {"usd": 0.0}
+
+
+class CreditExhausted(RuntimeError):
+    """The Anthropic account is out of prepaid credit. Never swallow this: nothing will work until it's topped up."""
+
+
+def is_credit_error(e: Exception) -> bool:
+    # The API answers 400 invalid_request_error "Your credit balance is too low to access the Anthropic API..."
+    return "credit balance" in str(e).lower()
+
+
+def _usd(model: str, usage) -> float:
+    pin, pout = PRICES.get(model, (2.0, 10.0))
+    return usage.input_tokens / 1e6 * pin + usage.output_tokens / 1e6 * pout
+
+
 class Cost:
     def __init__(self):
         self.usd = 0.0
 
     def add(self, model: str, usage):
-        pin, pout = PRICES.get(model, (2.0, 10.0))
-        self.usd += usage.input_tokens / 1e6 * pin + usage.output_tokens / 1e6 * pout
+        self.usd += _usd(model, usage)
 
 
 def _client():
@@ -46,8 +64,14 @@ def json_call(model: str, system: str, user: str, *, images: list[bytes] | None 
         kw = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     last_err = None
     for _ in range(2):  # one retry on malformed JSON
-        msg = _client().beta.messages.create(model=model, max_tokens=max_tokens, system=system,
-                                             messages=[{"role": "user", "content": content}], **kw)
+        try:
+            msg = _client().beta.messages.create(model=model, max_tokens=max_tokens, system=system,
+                                                 messages=[{"role": "user", "content": content}], **kw)
+        except Exception as e:
+            if is_credit_error(e):
+                raise CreditExhausted("Anthropic API credit balance is used up") from e
+            raise
+        JOB_SPEND["usd"] += _usd(model, msg.usage)
         if cost:
             cost.add(model, msg.usage)
         if msg.stop_reason == "refusal":

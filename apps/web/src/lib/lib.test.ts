@@ -56,9 +56,27 @@ import { checkUpload } from "./uploads";
 describe("upload validation", () => {
   const ok = { filename: "clip.mp4", contentType: "video/mp4", size: 1000, durationS: 120 };
   it("accepts a normal mp4 and maps the extension", () => expect(checkUpload(ok)).toEqual({ ext: "mp4" }));
-  it("rejects other types, oversize and missing length", () => {
+  it("rejects other types and missing length", () => {
     expect(checkUpload({ ...ok, contentType: "application/zip" })).toHaveProperty("error");
-    expect(checkUpload({ ...ok, size: 5 * 1024 ** 3 })).toHaveProperty("error");
     expect(checkUpload({ ...ok, durationS: Number.NaN })).toHaveProperty("error");
+  });
+});
+
+describe("uploads (no size cap)", () => {
+  it("accepts files over 4 GB and splits into ≤1000 equal parts", async () => {
+    const { checkUpload, partSize } = await import("./uploads");
+    const big = 200 * 1024 ** 3;
+    expect(checkUpload({ filename: "a.mp4", contentType: "video/mp4", size: big, durationS: 3600 })).toEqual({ ext: "mp4" });
+    expect(Math.ceil(big / partSize(big))).toBeLessThanOrEqual(1000);
+    expect(partSize(10 * 1024 ** 2)).toBe(64 * 1024 ** 2);
+  });
+});
+
+describe("anthropic credit warning", () => {
+  it("warns at the threshold, never without a budget", async () => {
+    const { creditLevel } = await import("./credit-level");
+    expect(creditLevel(3.99, 5, 80).warn).toBe(false);
+    expect(creditLevel(4, 5, 80).warn).toBe(true);
+    expect(creditLevel(100, null, 80).warn).toBe(false);
   });
 });

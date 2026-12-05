@@ -7,7 +7,7 @@ import numpy as np
 
 from workers import db, games
 from workers.env import MODEL_FINAL
-from workers.llm import Cost, json_call
+from workers.llm import Cost, CreditExhausted, json_call
 from workers.trends import analyze, collect
 
 log = logging.getLogger("clipforge.trends")
@@ -72,6 +72,8 @@ def run_game(slug: str, cost: Cost) -> dict:
                           f"What's working in {g['name']} short-form clips this week? Data: {json.dumps(agg)[:20000]}",
                           max_tokens=800, cost=cost)
             brief = "\n".join(f"- {b}" for b in r.get("bullets", [])[:5])
+        except CreditExhausted:
+            raise
         except Exception as e:
             log.warning("brief failed: %s", e)
 
@@ -96,6 +98,8 @@ def run_weekly(slugs: list[str] | None = None) -> dict:
     for s in slugs or [r["slug"] for r in db.all_("select slug from games where tracked")]:
         try:
             results.append(run_game(s, cost))
+        except CreditExhausted:
+            raise
         except Exception as e:
             log.exception("trend run failed for %s", s)
             results.append({"game": s, "error": str(e)})

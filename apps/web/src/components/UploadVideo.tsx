@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { MAX_UPLOAD_BYTES, UPLOAD_ACCEPT, UPLOAD_TYPES } from "@/lib/uploads";
+import { UPLOAD_ACCEPT, UPLOAD_TYPES } from "@/lib/uploads";
 
 /** Video length from the file's metadata, read locally before uploading (the worker re-checks it). */
 function readDuration(file: File): Promise<number> {
@@ -15,16 +15,47 @@ function readDuration(file: File): Promise<number> {
   });
 }
 
-function put(url: string, file: File, onProgress: (pct: number) => void) {
-  return new Promise<void>((resolve, reject) => {
+/** PUTs one part, reporting bytes sent; resolves with the part's ETag. */
+function putPart(url: string, blob: Blob, onBytes: (n: number) => void) {
+  return new Promise<string>((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open("PUT", url);
-    x.setRequestHeader("content-type", file.type);
-    x.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100));
-    x.onload = () => (x.status < 300 ? resolve() : reject(new Error(`Upload failed (${x.status}).`)));
+    x.upload.onprogress = (e) => onBytes(e.loaded);
+    x.onload = () => {
+      const etag = x.getResponseHeader("etag");
+      if (x.status < 300 && etag) resolve(etag);
+      else reject(new Error(x.status < 300 ? "Upload blocked: the storage bucket must expose the ETag header (see README)." : `Upload failed (${x.status}).`));
+    };
     x.onerror = () => reject(new Error("Upload failed. Check your connection and try again."));
-    x.send(file);
+    x.send(blob);
   });
+}
+
+/** Multipart upload: 4 parts in flight, each retried up to 3 times. No file size cap. */
+async function putMultipart(file: File, partSize: number, urls: string[], onProgress: (pct: number) => void) {
+  const sent = new Array<number>(urls.length).fill(0);
+  const report = () => onProgress(Math.min(99, Math.floor((sent.reduce((a, b) => a + b, 0) / file.size) * 100)));
+  const etags: { partNumber: number; etag: string }[] = [];
+  let next = 0;
+  async function worker() {
+    while (next < urls.length) {
+      const i = next++;
+      const blob = file.slice(i * partSize, Math.min(file.size, (i + 1) * partSize));
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const etag = await putPart(urls[i], blob, (n) => { sent[i] = n; report(); });
+          etags.push({ partNumber: i + 1, etag });
+          break;
+        } catch (e) {
+          sent[i] = 0;
+          if (attempt >= 3) throw e;
+          await new Promise((r) => setTimeout(r, 2000 * attempt));
+        }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, urls.length) }, worker));
+  return etags;
 }
 
 export function UploadVideo({ games }: { games: { slug: string; name: string }[] }) {
@@ -40,7 +71,6 @@ export function UploadVideo({ games }: { games: { slug: string; name: string }[]
     setErr(null);
     try {
       if (!UPLOAD_TYPES[file.type]) throw new Error("Upload an MP4, MOV, MKV or WebM video.");
-      if (file.size > MAX_UPLOAD_BYTES) throw new Error("Videos can be up to 4 GB.");
       const durationS = await readDuration(file);
       setPct(0);
       const r = await fetch("/api/uploads", {
@@ -49,8 +79,10 @@ export function UploadVideo({ games }: { games: { slug: string; name: string }[]
       });
       const d = await r.json();
       if (!r.ok) { setPct(null); setErr(d); return; }
-      await put(d.putUrl, file, setPct);
-      const c = await fetch(`/api/uploads/${d.id}/complete`, { method: "POST" });
+      const parts = await putMultipart(file, d.partSize, d.partUrls, setPct);
+      const c = await fetch(`/api/uploads/${d.id}/complete`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ parts }),
+      });
       if (!c.ok) throw new Error((await c.json()).error ?? "Upload didn't finish.");
       router.push(`/vods/${d.id}`);
     } catch (e) {
@@ -72,7 +104,7 @@ export function UploadVideo({ games }: { games: { slug: string; name: string }[]
         <button className="btn-primary shrink-0" disabled={!file || pct !== null}>{pct === null ? "Upload & find clips" : `Uploading… ${pct}%`}</button>
       </div>
       {pct !== null && <progress className="h-2 w-full accent-[var(--accent)]" value={pct} max={100} aria-label="Upload progress" />}
-      <p className="text-xs text-muted">MP4, MOV, MKV or WebM up to 4 GB. Keep this tab open until the upload finishes.</p>
+      <p className="text-xs text-muted">MP4, MOV, MKV or WebM, any size. Keep this tab open until the upload finishes.</p>
       {err && (
         <p role="alert" className="text-sm text-red-400">
           {err.error} {err.upgrade && <Link href="/pricing" className="underline">Upgrade or add hours</Link>}

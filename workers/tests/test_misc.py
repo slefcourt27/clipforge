@@ -53,3 +53,22 @@ def test_kmeans_and_aggregate():
 def test_kick_emote_text():
     from workers.ingest.kick import emote_text
     assert emote_text("[emote:37226:KEKW] no way [emote:1:LUL]") == ("KEKW no way LUL", ["KEKW", "LUL"])
+
+
+def test_credit_exhausted_is_detected_and_not_swallowed(monkeypatch):
+    import pytest
+    from workers import llm
+    from workers.fusion import rank
+
+    class Fake:
+        class beta:
+            class messages:
+                @staticmethod
+                def create(**kw):
+                    raise RuntimeError("Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
+                                       "'message': 'Your credit balance is too low to access the Anthropic API.'}}")
+    monkeypatch.setattr(llm, "_client", lambda: Fake)
+    assert llm.is_credit_error(RuntimeError("Your credit balance is too low"))
+    assert not llm.is_credit_error(RuntimeError("overloaded"))
+    with pytest.raises(llm.CreditExhausted):  # rank() swallows other LLM errors; this one must get through
+        rank.rank([{"id": 1, "start": 0, "end": 10, "raw_score": 1}], {"name": "GTA V"}, 1, [], [], [], llm.Cost())

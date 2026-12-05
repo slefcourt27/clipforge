@@ -5,7 +5,7 @@ import httpx
 import numpy as np
 
 from workers.env import MODEL_BULK, need
-from workers.llm import Cost, json_call
+from workers.llm import Cost, CreditExhausted, json_call
 
 DEEPGRAM_USD_PER_MIN = 0.0048
 
@@ -68,6 +68,8 @@ def llm_semantic(words: list[dict], gate: np.ndarray, n: int, game: str, chat_su
             r = json_call(MODEL_BULK, SEMANTIC_SYSTEM,
                           f"Game: {game}\nChat during this minute: {json.dumps(chat_summary(c0, c0 + chunk_s))}\n"
                           f"Transcript: {numbered}", max_tokens=400, cost=cost)
+        except CreditExhausted:
+            raise
         except Exception:
             continue
         score = max(float(r.get(k, 0) or 0) for k in ("funny", "clutch", "rage", "story", "wholesome", "controversial"))
