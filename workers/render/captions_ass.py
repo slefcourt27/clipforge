@@ -153,7 +153,8 @@ def build(edl: dict, segs: list[Segment], style: dict, hook_style: dict | None =
     events = []
     caps = edl["captions"]
     if caps.get("enabled", True):
-        y = round(H * style["position"]["y_pct"] / 100)
+        # The editor can move captions; otherwise the style's own height is used.
+        y = round(H * caps.get("y_pct", style["position"]["y_pct"]) / 100)
         for line in chunk_lines(caps["words"], segs, style["words_per_line"]):
             events += _line_events(line, style, y)
 

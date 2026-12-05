@@ -1,6 +1,6 @@
 "use client";
-import { captionCss, captionLines, LAYOUTS, outputDuration, VOICE_PRESETS } from "@clipforge/shared";
-import type { Box, CaptionStyle, EDL, LayoutType, Word } from "@clipforge/shared";
+import { BUBBLE_DEFAULT, BUBBLE_SIZE, bubblePx, captionCss, captionLines, LAYOUTS, outputDuration, VOICE_PRESETS } from "@clipforge/shared";
+import type { BubblePlacement, Box, CaptionStyle, EDL, LayoutType, Word } from "@clipforge/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Style = CaptionStyle & { trend: boolean };
@@ -50,7 +50,7 @@ function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, edl: EDL
       const cropW = (PW * gh) / PH;
       const sx = gx + Math.max(0, Math.min(gw - cropW, gw * (edl.layout.focus_x ?? 0.5) - cropW / 2));
       ctx.drawImage(v, sx, gy, cropW, gh, 0, 0, PW, PH);
-      const d = 400 * K, x = 40 * K, y = 160 * K;
+      const bp = bubblePx(edl.layout.bubble), d = bp.d * K, x = bp.x * K, y = bp.y * K;
       ctx.save();
       ctx.beginPath();
       ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2);
@@ -103,7 +103,7 @@ function CaptionOverlay({ videoRef, edl, style, hookStyle }: { videoRef: React.R
       )}
       {line && (
         <div key={line[0].s} className={`pointer-events-none absolute inset-x-0 px-[6%] text-center ${style.animation === "bounce" || style.animation === "slide_up" ? "anim-bounce" : ""}`}
-          style={{ ...captionCss(style, PW), transform: "translateY(-50%)" }}>
+          style={{ ...captionCss(style, PW), top: `${edl.captions.y_pct ?? style.position.y_pct}%`, transform: "translateY(-50%)" }}>
           {line.map((w, i) => {
             const isActive = i === active;
             const css: React.CSSProperties = {};
@@ -196,6 +196,70 @@ function CamBoxEditor({ videoRef, box, onChange }: { videoRef: React.RefObject<H
   );
 }
 
+/** Drag handles drawn over the preview: the facecam bubble (move + resize) and the caption line (up/down).
+ *  Positions are output fractions, so the render (workers/render/layout.py) places them identically. */
+function LayoutHandles({ edl, captionY, onBubble, onCaptionY }: {
+  edl: EDL; captionY: number; onBubble: (b: BubblePlacement) => void; onCaptionY: (y: number) => void;
+}) {
+  const drag = useRef<{ mode: "move" | "resize" | "caption"; x: number; y: number; b: BubblePlacement; cy: number } | null>(null);
+  const bubble = edl.layout.type === "bubble" ? { ...BUBBLE_DEFAULT, ...edl.layout.bubble } : null;
+  const px = bubble ? bubblePx(bubble) : null;
+  const clampB = (b: BubblePlacement): BubblePlacement => {
+    const size = Math.min(BUBBLE_SIZE.max, Math.max(BUBBLE_SIZE.min, b.size));
+    const dH = (size * 1080) / 1920; // diameter as a fraction of height
+    return { size, x: Math.min(1 - size, Math.max(0, b.x)), y: Math.min(1 - dH, Math.max(0, b.y)) };
+  };
+  const begin = (mode: "move" | "resize" | "caption", e: React.PointerEvent) => {
+    e.stopPropagation();
+    (e.currentTarget.closest("[data-handles]") as HTMLElement).setPointerCapture(e.pointerId);
+    drag.current = { mode, x: e.clientX, y: e.clientY, b: bubble ?? BUBBLE_DEFAULT, cy: captionY };
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = (e.clientX - d.x) / PW, dy = (e.clientY - d.y) / PH;
+    if (d.mode === "caption") onCaptionY(Math.round(Math.min(95, Math.max(5, d.cy + dy * 100))));
+    else if (d.mode === "move") onBubble(clampB({ ...d.b, x: d.b.x + dx, y: d.b.y + dy }));
+    else onBubble(clampB({ ...d.b, size: d.b.size + Math.max(dx, (dy * 1920) / 1080) }));
+  };
+  const keys = (e: React.KeyboardEvent, f: (step: number, key: string) => void) => {
+    if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    f(e.shiftKey ? 0.05 : 0.01, e.key);
+  };
+  return (
+    <div data-handles className="absolute inset-0 touch-none select-none" onPointerMove={onMove} onPointerUp={() => (drag.current = null)}>
+      <div tabIndex={0} role="slider" aria-label="Caption position. Drag or use up and down arrows." aria-valuenow={captionY} aria-valuemin={5} aria-valuemax={95}
+        onPointerDown={(e) => begin("caption", e)}
+        onKeyDown={(e) => keys(e, (st, k) => { if (k === "ArrowUp") onCaptionY(Math.max(5, captionY - st * 100)); if (k === "ArrowDown") onCaptionY(Math.min(95, captionY + st * 100)); })}
+        className="absolute inset-x-2 h-8 -translate-y-1/2 cursor-ns-resize rounded border-2 border-dashed border-sky-400 bg-sky-400/10"
+        style={{ top: `${captionY}%` }}>
+        <span className="absolute -top-4 left-0 text-[10px] text-sky-300">captions</span>
+      </div>
+      {bubble && px && (
+        <div tabIndex={0} role="button" aria-label="Facecam bubble. Drag to move, corner to resize, or use arrow keys."
+          onPointerDown={(e) => begin("move", e)}
+          onKeyDown={(e) => keys(e, (st, k) => onBubble(clampB({ ...bubble,
+            x: bubble.x + (k === "ArrowLeft" ? -st : k === "ArrowRight" ? st : 0),
+            y: bubble.y + (k === "ArrowUp" ? -st : k === "ArrowDown" ? st : 0) })))}
+          className="absolute cursor-move rounded-full border-2 border-accent bg-accent/10"
+          style={{ left: px.x * K, top: px.y * K, width: px.d * K, height: px.d * K }}>
+          <span onPointerDown={(e) => begin("resize", e)} aria-hidden
+            className="absolute bottom-[8%] right-[8%] h-3.5 w-3.5 cursor-nwse-resize rounded-sm bg-accent" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Insert a word in time order; returns its index. */
+function insertWord(words: Word[], w: Word): number {
+  const i = words.findIndex((x) => x.s > w.s);
+  const at = i === -1 ? words.length : i;
+  words.splice(at, 0, w);
+  return at;
+}
+
 // ---------------------------------------------------------------- editor
 
 export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game, trend }: Props) {
@@ -210,6 +274,8 @@ export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game
   const [fxPreset, setFxPreset] = useState(VOICE_PRESETS[0].id);
   const [fxIn, setFxIn] = useState<number | null>(null);
   const [copied, setCopied] = useState("");
+  const [editLayout, setEditLayout] = useState(false);
+  const [newWord, setNewWord] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const edlRef = useRef(edl);
@@ -350,6 +416,11 @@ export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game
         <div className="relative overflow-hidden rounded-xl bg-black" style={{ width: PW, height: PH }}>
           <canvas ref={canvasRef} width={PW} height={PH} aria-label="Clip preview" />
           {style && <CaptionOverlay videoRef={videoRef} edl={edl} style={style} hookStyle={hookStyle} />}
+          {editLayout && style && (
+            <LayoutHandles edl={edl} captionY={edl.captions.y_pct ?? style.position.y_pct}
+              onBubble={(b) => update((x) => { x.layout.bubble = b; return x; })}
+              onCaptionY={(y) => update((x) => { x.captions.y_pct = y; return x; })} />
+          )}
           {!proxyUrl && <p className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-muted">Preview needs storage (R2) to be configured.</p>}
         </div>
         {proxyUrl && (
@@ -411,6 +482,33 @@ export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game
               onChange={(e) => update((x) => ({ ...x, layout: { ...x.layout, type: e.target.value as LayoutType, cam_box: x.layout.cam_box ?? DEFAULT_CAM, game_box: x.layout.game_box ?? [0, 0, 1, 1] } }))}>
               {LAYOUTS.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
             </select>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={editLayout} onChange={(e) => setEditLayout(e.target.checked)} />
+              {edl.layout.type === "bubble" ? "Move the bubble and captions on the preview" : "Move the captions on the preview"}
+            </label>
+            {edl.layout.type === "bubble" && (
+              <label className="block text-sm">Bubble size
+                <input type="range" min={BUBBLE_SIZE.min} max={BUBBLE_SIZE.max} step={0.01} className="w-full"
+                  value={(edl.layout.bubble ?? BUBBLE_DEFAULT).size}
+                  onChange={(e) => update((x) => {
+                    const b = { ...BUBBLE_DEFAULT, ...x.layout.bubble }, size = Number(e.target.value);
+                    const cx = b.x + b.size / 2, cy = b.y + (b.size * 1080) / 1920 / 2; // grow around the center
+                    const dH = (size * 1080) / 1920;
+                    x.layout.bubble = { size, x: Math.min(1 - size, Math.max(0, cx - size / 2)), y: Math.min(1 - dH, Math.max(0, cy - dH / 2)) };
+                    return x;
+                  })} />
+              </label>
+            )}
+            {style && (
+              <label className="block text-sm">Caption height
+                <input type="range" min={5} max={95} step={1} className="w-full" value={edl.captions.y_pct ?? style.position.y_pct}
+                  onChange={(e) => update((x) => { x.captions.y_pct = Number(e.target.value); return x; })} />
+              </label>
+            )}
+            {(edl.layout.bubble || edl.captions.y_pct !== undefined) && (
+              <button className="text-xs text-muted underline"
+                onClick={() => update((x) => { delete x.layout.bubble; delete x.captions.y_pct; return x; })}>Reset bubble and caption position</button>
+            )}
             {edl.layout.type === "bubble" && (
               <label className="block text-sm">Focus
                 <input type="range" min={0} max={1} step={0.01} value={edl.layout.focus_x ?? 0.5} className="w-full"
@@ -468,24 +566,79 @@ export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game
         </section>
 
         <section className="card space-y-2">
-          <span className="label">Caption words · click to edit, ★ to emphasize</span>
+          <span className="label">Caption words · click to edit or retime, ★ to emphasize, + to add a missing word after</span>
           <div className="flex max-h-48 flex-wrap gap-1 overflow-y-auto text-sm">
             {edl.captions.words.map((w, i) => (
-              <span key={i} className="inline-flex items-center rounded border border-line">
-                {editing === i ? (
-                  <input autoFocus className="w-24 bg-bg px-1" defaultValue={w.w} aria-label="Edit word"
-                    onBlur={(e) => { const v = e.target.value.trim(); update((x) => { if (v) x.captions.words[i].w = v; else x.captions.words.splice(i, 1); return x; }); setEditing(null); }}
-                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === "Escape") (e.target as HTMLInputElement).blur(); }} />
-                ) : (
-                  <button className={`px-1.5 py-0.5 ${w.emph ? "text-accent" : ""}`} onClick={() => setEditing(i)}
-                    onDoubleClick={() => { if (videoRef.current) videoRef.current.currentTime = edl.source.start + w.s; }}>{w.w}</button>
-                )}
+              <span key={i} className={`inline-flex items-center rounded border ${editing === i ? "border-accent" : "border-line"}`}>
+                <button className={`px-1.5 py-0.5 ${w.emph ? "text-accent" : ""}`} onClick={() => setEditing(editing === i ? null : i)}
+                  onDoubleClick={() => { if (videoRef.current) videoRef.current.currentTime = edl.source.start + w.s; }}>{w.w}</button>
                 <button aria-label={`Emphasize ${w.w}`} aria-pressed={!!w.emph} className={`px-1 text-xs ${w.emph ? "text-accent" : "text-muted"}`}
                   onClick={() => update((x) => { x.captions.words[i].emph = !x.captions.words[i].emph; return x; })}>★</button>
+                <button aria-label={`Add a word after ${w.w}`} className="px-1 text-xs text-muted hover:text-accent"
+                  onClick={() => {
+                    const next = edl.captions.words[i + 1];
+                    const s0 = Math.min(dur - 0.05, w.e), e0 = Math.min(dur, next && next.s > s0 + 0.05 ? next.s : s0 + 0.3);
+                    const words = [...edl.captions.words];
+                    const at = insertWord(words, { w: "word", s: s0, e: Math.max(e0, s0 + 0.05) });
+                    update((x) => { x.captions.words = words; return x; });
+                    setEditing(at);
+                  }}>+</button>
               </span>
             ))}
             {edl.captions.words.length === 0 && <span className="text-muted">No speech in this clip.</span>}
           </div>
+          <form className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(e) => {
+            e.preventDefault();
+            const text = newWord.trim();
+            if (!text) return;
+            const t = Math.min(dur - 0.05, Math.max(0, localNow()));
+            const next = edl.captions.words.find((w) => w.s > t);
+            const end = Math.min(dur, next && next.s > t + 0.05 ? Math.min(next.s, t + 0.6) : t + 0.4);
+            const words = [...edl.captions.words];
+            const at = insertWord(words, { w: text, s: t, e: end });
+            update((x) => { x.captions.words = words; return x; });
+            setEditing(at);
+            setNewWord("");
+          }}>
+            <input className="input w-40" maxLength={40} placeholder="Missing word" aria-label="Missing word" value={newWord} onChange={(e) => setNewWord(e.target.value)} />
+            <button className="btn" type="submit">Add at playhead</button>
+            <span className="text-xs text-muted">Pause where the word is spoken, type it, then add.</span>
+          </form>
+          {editing !== null && edl.captions.words[editing] && (() => {
+            const w = edl.captions.words[editing], i = editing;
+            const setW = (f: (w: Word) => void) => update((x) => { f(x.captions.words[i]); return x; });
+            // Retiming can move a word past its neighbours: re-sort and keep it selected.
+            const retime = (s0: number, e0: number) => {
+              const s1 = Math.min(dur - 0.05, Math.max(0, s0)), e1 = Math.min(dur, Math.max(s1 + 0.05, e0));
+              const words = [...edl.captions.words];
+              const [cur] = words.splice(i, 1);
+              const at = insertWord(words, { ...cur, s: s1, e: e1 });
+              update((x) => { x.captions.words = words; return x; });
+              setEditing(at);
+            };
+            return (
+              <div className="grid gap-2 rounded border border-line p-2 text-sm sm:grid-cols-[1fr_auto_auto]">
+                <input key={`w-${i}`} className="input" maxLength={40} defaultValue={w.w} aria-label="Word text" autoFocus
+                  onBlur={(e) => { const v = e.target.value.trim(); if (v) setW((x) => { x.w = v; }); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+                <label className="flex items-center gap-1">Start
+                  <input key={`s-${i}-${w.s}`} type="number" step={0.05} min={0} max={dur} className="input w-20" defaultValue={w.s.toFixed(2)}
+                    onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v !== w.s) retime(v, w.e + (v - w.s)); }} />
+                  <button className="btn px-2" title="Start at playhead" onClick={() => { const t = localNow(); retime(t, Math.max(w.e, t + 0.2)); }}>⏱</button>
+                </label>
+                <label className="flex items-center gap-1">End
+                  <input key={`e-${i}-${w.e}`} type="number" step={0.05} min={0} max={dur} className="input w-20" defaultValue={w.e.toFixed(2)}
+                    onBlur={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v !== w.e) retime(w.s, v); }} />
+                  <button className="btn px-2" title="End at playhead" onClick={() => retime(w.s, localNow())}>⏱</button>
+                </label>
+                <div className="flex gap-2 sm:col-span-3">
+                  <button className="btn" onClick={() => { if (videoRef.current) { videoRef.current.currentTime = edl.source.start + Math.max(0, w.s - 0.5); void videoRef.current.play(); } }}>▶ Hear it</button>
+                  <button className="btn" onClick={() => { update((x) => { x.captions.words.splice(i, 1); return x; }); setEditing(null); }}>Remove word</button>
+                  <button className="btn ml-auto" onClick={() => setEditing(null)}>Done</button>
+                </div>
+              </div>
+            );
+          })()}
         </section>
 
         <section className="card space-y-2">

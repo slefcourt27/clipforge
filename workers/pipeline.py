@@ -7,6 +7,7 @@ import math
 import os
 import subprocess
 import tempfile
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -462,6 +463,14 @@ def render(job, gpu):
     free = clip["plan"] == "free"
     url = (clip["vod_meta"] or {}).get("media_url") or clip["source_url"]
 
+    # Seconds per step, saved in the job result (visible on /admin/jobs) so slow renders can be traced.
+    timings, t0 = {}, time.time()
+
+    def lap(name):
+        nonlocal t0
+        timings[name] = round(time.time() - t0, 1)
+        t0 = time.time()
+
     with tempfile.TemporaryDirectory() as d:
         src, ass, out, thumb = f"{d}/src.mp4", f"{d}/c.ass", f"{d}/out.mp4", f"{d}/t.jpg"
         vm = clip["vod_meta"] or {}
@@ -471,6 +480,7 @@ def render(job, gpu):
                                     edl["source"]["end"], src, 720 if free else 1080)
         else:
             off = media.download_section(url, edl["source"]["start"], edl["source"]["end"], src, 720 if free else 1080)
+        lap("download_s")
         fps = media.probe_fps(src)
         style = known[edl["captions"]["style_id"]]
         hook_style = known.get((edl.get("hook") or {}).get("style_id"), style)
@@ -478,11 +488,13 @@ def render(job, gpu):
         m = subprocess.run(compose.loudnorm_measure_command(edl, segs, src=src, src_offset=off, ffmpeg=FFMPEG),
                            capture_output=True, text=True, check=True)
         measured = compose.parse_loudnorm(m.stderr)
+        lap("loudness_s")
         cmd = compose.command(edl, segs, src=src, src_offset=off, out=out, fps=30 if free else round(fps),
                               ass_path=ass, fonts_dir=FONTS_DIR, loudnorm_measured=measured, ffmpeg=FFMPEG)
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f"ffmpeg render failed: {r.stderr[-1500:]}")
+        lap("encode_s")
 
         # Thumbnail: frame at the peak with the hook text over it.
         peak_out = to_output(segs, (clip["edl"].get("zooms") or [{"at": 0}])[0]["at"]) or 0
@@ -498,6 +510,7 @@ def render(job, gpu):
         storage.upload(out, f"{key}/clip.mp4", "video/mp4")
         if Path(thumb).exists():
             storage.upload(thumb, f"{key}/thumb.jpg", "image/jpeg")
+        lap("thumb_upload_s")
 
     db.run("update clips set status='rendered', r2_mp4_key=%s, r2_thumb_key=%s, rendered_at=now() where id=%s",
            f"{key}/clip.mp4", f"{key}/thumb.jpg", clip_id)
@@ -505,7 +518,8 @@ def render(job, gpu):
            clip_id, clip["user_id"], db.j({"duration": sum(s.out_dur for s in segs)}))
     db.run("insert into usage (user_id, period, hours_processed, renders) values (%s, to_char(now(),'YYYY-MM'), 0, 1) "
            "on conflict (user_id, period) do update set renders = usage.renders + 1", clip["user_id"])
-    return {"mp4": f"{key}/clip.mp4"}, 0.0
+    log.info("render %s timings %s", clip_id, timings)
+    return {"mp4": f"{key}/clip.mp4", "timings": timings}, 0.0
 
 
 # ---------------------------------------------------------------- maintenance

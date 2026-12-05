@@ -26,15 +26,27 @@ export type VoicePreset = { id: string; name: string; tempo: number; audio: stri
 
 export type Word = { w: string; s: number; e: number; emph?: boolean; emoji?: string };
 export type LayoutType = "split" | "bubble" | "cam_only" | "blur_fill";
+/** Facecam bubble on the 1080x1920 output, as fractions: x, y = top-left (of width, of height), size = diameter (of width). */
+export type BubblePlacement = { x: number; y: number; size: number };
+export const BUBBLE_DEFAULT: BubblePlacement = { x: 40 / 1080, y: 160 / 1920, size: 400 / 1080 };
+export const BUBBLE_SIZE = { min: 0.1, max: 0.8 };
+
+/** Bubble in output pixels, kept inside the frame (mirrors workers/render/layout.py bubble_px). */
+export function bubblePx(b: BubblePlacement | undefined): { x: number; y: number; d: number } {
+  const p = { ...BUBBLE_DEFAULT, ...b };
+  const d = Math.min(Math.max(2, Math.round((1080 * p.size) / 2) * 2), 1080);
+  return { d, x: Math.min(Math.max(0, Math.round(1080 * p.x)), 1080 - d), y: Math.min(Math.max(0, Math.round(1920 * p.y)), 1920 - d) };
+}
 
 // All times are clip-local source seconds (from source.start), before cuts and tempo changes.
 export type EDL = {
   source: { vod_id: string; start: number; end: number };
-  layout: { type: LayoutType; cam_box?: Box; game_box?: Box; focus_x?: number };
+  layout: { type: LayoutType; cam_box?: Box; game_box?: Box; focus_x?: number; bubble?: BubblePlacement };
   cuts: { from: number; to: number }[];
   zooms: { at: number; scale: number; dur: number }[];
   hook: { text: string; style_id: string; until: number } | null;
-  captions: { style_id: string; enabled: boolean; words: Word[] };
+  // y_pct: caption line height as % of the frame; when unset the caption style's own position is used.
+  captions: { style_id: string; enabled: boolean; words: Word[]; y_pct?: number };
   voice_fx: { preset: string; from: number; to: number }[];
   audio: { target_lufs: number };
 };
