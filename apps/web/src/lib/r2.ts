@@ -57,3 +57,14 @@ export async function signedUrl(key: string | null | undefined, downloadName?: s
     { expiresIn: 900 },
   );
 }
+
+/** Whole object as bytes, or null when R2 isn't configured or the key is missing. */
+export async function objectBytes(key: string): Promise<Uint8Array | null> {
+  if (!process.env.R2_ACCOUNT_ID) return null;
+  try {
+    const r = await s3().send(new GetObjectCommand({ Bucket: process.env.R2_BUCKET!, Key: key }));
+    return (await r.Body?.transformToByteArray()) ?? null;
+  } catch {
+    return null;
+  }
+}

@@ -35,7 +35,7 @@ Tests: `npm test` (vitest + pytest). Real-render tests need `FFMPEG=/opt/homebre
 ## Deploy
 
 1. Postgres on Neon; run `npm run db:migrate` and `npm run seed` against it.
-2. `modal secret create clipforge-env` with every key from `.env`, then `modal deploy workers/modal_app.py`. Put the printed web URL + `/enqueue` in `MODAL_ENQUEUE_URL`.
+2. `modal secret create clipforge-env` with every key from `.env`, then `modal deploy workers/modal_app.py`. Put the printed web URL + `/enqueue` in `MODAL_ENQUEUE_URL`. After that, pushes to `main` that touch `workers/` redeploy automatically (`.github/workflows/modal-deploy.yml`; needs repo secrets `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`).
 3. Deploy `apps/web` to Vercel (root directory `apps/web`), same env vars.
 4. Register OAuth callbacks: `https://<domain>/api/auth/callback/twitch` and `/kick`.
 5. Stripe webhook: `https://<domain>/api/stripe/webhook` for `checkout.session.completed` and `customer.subscription.*`.
