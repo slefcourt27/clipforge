@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { decrypt, encrypt } from "./crypto";
 import { edlSchema } from "./edl";
 import { parseTwitchDuration } from "./platforms";
+import { trimEdl } from "./trim";
 import { parseVodUrl } from "./vod-url";
 
 const edl: EDL = {
@@ -94,5 +95,38 @@ describe("bubble placement (must match workers/render/layout.py bubble_px)", () 
       captions: { ...edl.captions, y_pct: 40 } });
     expect(ok.success).toBe(true);
     expect(edlSchema.safeParse({ ...edl, captions: { ...edl.captions, y_pct: 200 } }).success).toBe(false);
+  });
+});
+
+describe("trimEdl", () => {
+  const ctx = [
+    { w: "before", s: 70, e: 70.4 }, { w: "early", s: 95, e: 95.3 },
+    { w: "he", s: 109.5, e: 109.8 }, { w: "late", s: 131, e: 131.4 }, { w: "way", s: 160, e: 160.5 },
+  ];
+
+  it("extends both ends by 30s, keeps edits on the same moment and adds captions for the new range", () => {
+    const t = trimEdl(edl, 70, 159, ctx);
+    expect(t.source).toEqual({ vod_id: "v", start: 70, end: 159 });
+    expect(t.cuts).toEqual([{ from: 40, to: 41 }]);
+    expect(t.voice_fx).toEqual([{ preset: "slow_deep", from: 50, to: 54 }]);
+    expect(t.captions.words.map((w) => w.w)).toEqual(["before", "early", "he", "cut", "after", "late"]);
+    expect(t.captions.words[2]).toEqual({ w: "he", s: 39.5, e: 39.8 }); // the clip's own (possibly edited) word, not the context copy
+    expect(t.captions.words.at(-1)).toEqual({ w: "late", s: 61, e: 61.4 });
+    expect(edlSchema.safeParse(t).success).toBe(true);
+  });
+
+  it("starting later drops what is cut off", () => {
+    const t = trimEdl(edl, 115, 130, ctx);
+    expect(t.cuts).toEqual([]);
+    expect(t.voice_fx).toEqual([{ preset: "slow_deep", from: 5, to: 9 }]);
+    expect(t.captions.words).toEqual([]);
+  });
+
+  it("clamps to the VOD, a 5s minimum and the 120s maximum", () => {
+    expect(trimEdl(edl, -50, 130, ctx).source.start).toBe(0);
+    expect(trimEdl(edl, 100, 400, ctx, 0, 150).source.end).toBe(150);
+    expect(trimEdl(edl, 128, 130, ctx).source).toMatchObject({ start: 125, end: 130 });
+    const long = trimEdl(edl, 100, 300, ctx).source;
+    expect(long.end - long.start).toBe(120);
   });
 });

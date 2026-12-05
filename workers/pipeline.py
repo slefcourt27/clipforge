@@ -30,6 +30,8 @@ from workers.signals import audio, chat, gameplay, speech
 
 log = logging.getLogger("clipforge")
 MODAL_USD_PER_CPU_S = 0.0000131 * 8 + 0.00000222 * 16   # 8 vCPU + 16 GiB, Modal list prices; tune to bill
+# Seconds of VOD around each candidate kept for the editor timeline, so users can extend a clip by this much.
+CONTEXT_S = 60
 
 
 # ---------------------------------------------------------------- dispatch
@@ -343,10 +345,12 @@ def analyze(job, gpu):
                     "native_clips": sum(1 for c0, c1 in native if c0 < b and c1 > a),
                     "clip_requests": bool(chat_f["clip_requests"][a:b].max(initial=0) > 0), "quote": q,
                 },
-                "timeline": {"raw": _round(raw[max(0, a - 15):b + 15]), "chat": _round(raw_rate[max(0, a - 15):b + 15]),
-                             "audio": _round(rms[max(0, a - 15):b + 15]), "t0": max(0, a - 15),
+                "timeline": {"raw": _round(raw[max(0, a - CONTEXT_S):b + CONTEXT_S]),
+                             "chat": _round(raw_rate[max(0, a - CONTEXT_S):b + CONTEXT_S]),
+                             "audio": _round(rms[max(0, a - CONTEXT_S):b + CONTEXT_S]), "t0": max(0, a - CONTEXT_S),
                              # Absolute-time words around the window, so the editor can extend a trim with captions.
-                             "words": [{"w": x["w"], "s": x["s"], "e": x["e"]} for x in words if a - 15 <= x["s"] < b + 15]},
+                             "words": [{"w": x["w"], "s": x["s"], "e": x["e"]} for x in words
+                                       if a - CONTEXT_S <= x["s"] < b + CONTEXT_S]},
             })
 
         for c in cands[:40]:

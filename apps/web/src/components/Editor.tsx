@@ -2,14 +2,18 @@
 import { BUBBLE_DEFAULT, BUBBLE_SIZE, bubblePx, captionCss, captionLines, LAYOUTS, outputDuration, VOICE_PRESETS } from "@clipforge/shared";
 import type { BubblePlacement, Box, CaptionStyle, EDL, LayoutType, Word } from "@clipforge/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { trimEdl } from "@/lib/trim";
 
 type Style = CaptionStyle & { trend: boolean };
 type Timeline = { raw: number[]; chat: number[]; audio: number[]; t0: number; words?: Word[] };
+/** The VOD around the clip (absolute seconds) the trim timeline shows, the detected bounds, and its transcript words. */
+type Context = { start: number; end: number; vodEnd: number | null; detected: { start: number; end: number }; words: Word[] };
 type Props = {
   clipId: string;
   initial: { edl: EDL; title: string; postCaption: string; hashtags: string[]; status: string; reason: string };
   proxyUrl: string | null;
   timeline: Timeline | null;
+  context: Context;
   peak: number | null;
   styles: Style[];
   game: { name: string; defaultLayout: string } | null;
@@ -125,27 +129,110 @@ function CaptionOverlay({ videoRef, edl, style, hookStyle }: { videoRef: React.R
   );
 }
 
-function TimelineView({ videoRef, timeline, edl, onSeek }: { videoRef: React.RefObject<HTMLVideoElement | null>; timeline: Timeline; edl: EDL; onSeek: (abs: number) => void }) {
+const fmtTime = (abs: number) => {
+  const t = Math.max(0, abs), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = (t % 60).toFixed(1).padStart(4, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+};
+const fmtDelta = (d: number, earlier: string, later: string) =>
+  Math.abs(d) < 0.05 ? "as detected" : `${Math.abs(d).toFixed(1)}s ${d < 0 ? earlier : later} than detected`;
+
+/** Trim timeline over the VOD around the clip: drag the start or end handle to extend or shorten the clip,
+ *  drag the clip itself to slide it, click elsewhere to seek. Signal curves (score, chat, audio) are drawn
+ *  where the analysis stored them; the dashed lines are the detected bounds. */
+function TrimTimeline({ videoRef, timeline, edl, context, onTrim, onSeek }: {
+  videoRef: React.RefObject<HTMLVideoElement | null>; timeline: Timeline | null; edl: EDL; context: Context;
+  onTrim: (s: number, e: number) => void; onSeek: (abs: number) => void;
+}) {
   const t = useClipTime(videoRef, 0);
-  const n = timeline.raw.length, W = 1000, H = 80;
-  const x = (abs: number) => ((abs - timeline.t0) / n) * W;
-  const path = (arr: number[]) => {
-    const max = Math.max(...arr.map(Math.abs), 1e-6), min = Math.min(...arr, 0);
-    return arr.map((v, i) => `${i ? "L" : "M"}${(i / n) * W},${H - ((v - min) / (max - min || 1)) * (H - 4)}`).join("");
-  };
   const s = edl.source.start, e = edl.source.end;
+  // The view always includes the current bounds (the ±5s buttons can go past the stored context).
+  const v0 = Math.max(0, Math.min(context.start, s - 5));
+  const v1 = Math.max(Math.max(context.end, e + 5), v0 + 1);
+  const span = v1 - v0, W = 1000, H = 80;
+  const pct = (abs: number) => `${((abs - v0) / span) * 100}%`;
+  const vx = (abs: number) => ((abs - v0) / span) * W;
+  const drag = useRef<{ mode: "start" | "end" | "move"; x: number; s: number; e: number } | null>(null);
+
+  const path = (arr: number[]) => {
+    if (!timeline || !arr.length) return "";
+    const max = Math.max(...arr.map(Math.abs), 1e-6), min = Math.min(...arr, 0);
+    return arr.map((y, i) => `${i ? "L" : "M"}${vx(timeline.t0 + i).toFixed(1)},${(H - ((y - min) / (max - min || 1)) * (H - 4)).toFixed(1)}`).join("");
+  };
+  const curves = useMemo(() => timeline && { audio: path(timeline.audio), chat: path(timeline.chat), raw: path(timeline.raw) },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [timeline, v0, v1]);
+
+  const timeAt = (clientX: number, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    return v0 + ((clientX - r.left) / r.width) * span;
+  };
+  const begin = (mode: "start" | "end" | "move", ev: React.PointerEvent) => {
+    ev.stopPropagation();
+    (ev.currentTarget.closest("[data-track]") as HTMLElement).setPointerCapture(ev.pointerId);
+    drag.current = { mode, x: ev.clientX, s, e };
+    videoRef.current?.pause();
+  };
+  const onMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const r = ev.currentTarget.getBoundingClientRect();
+    const dt = Math.round((((ev.clientX - d.x) / r.width) * span) * 10) / 10;
+    if (d.mode === "start") { onTrim(d.s + dt, d.e); onSeek(d.s + dt); }
+    else if (d.mode === "end") { onTrim(d.s, d.e + dt); onSeek(Math.max(d.s, d.e + dt - 0.1)); }
+    else {
+      const lo = Math.max(0, context.start) - d.s, hi = context.end - d.e;
+      const k = Math.min(hi, Math.max(lo, dt));
+      onTrim(d.s + k, d.e + k);
+      onSeek(d.s + k);
+    }
+  };
+  const keys = (which: "start" | "end") => (ev: React.KeyboardEvent) => {
+    const step = ev.shiftKey ? 5 : ev.altKey ? 0.1 : 1;
+    const dir = ev.key === "ArrowLeft" ? -1 : ev.key === "ArrowRight" ? 1 : 0;
+    if (!dir) return;
+    ev.preventDefault();
+    if (which === "start") { onTrim(s + dir * step, e); onSeek(s + dir * step); }
+    else { onTrim(s, e + dir * step); onSeek(Math.max(s, e + dir * step - 0.1)); }
+  };
+  const handle = "absolute inset-y-0 z-10 w-3 -translate-x-1/2 cursor-ew-resize rounded bg-accent outline-none focus-visible:ring-2 focus-visible:ring-white";
+
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-20 w-full cursor-pointer rounded bg-bg" role="slider"
-      aria-label="Clip timeline" aria-valuemin={timeline.t0} aria-valuemax={timeline.t0 + n} aria-valuenow={Math.round(t)}
-      onClick={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); onSeek(timeline.t0 + ((ev.clientX - r.left) / r.width) * n); }}>
-      <rect x={x(s)} y={0} width={x(e) - x(s)} height={H} fill="#a3ff1222" stroke="#a3ff12" />
-      {edl.cuts.map((c, i) => <rect key={i} x={x(s + c.from)} y={0} width={x(s + c.to) - x(s + c.from)} height={H} fill="#ff000044" />)}
-      {edl.voice_fx.map((f, i) => <rect key={i} x={x(s + f.from)} y={H - 8} width={x(s + f.to) - x(s + f.from)} height={8} fill="#b266ff" />)}
-      <path d={path(timeline.audio)} fill="none" stroke="#6b6b7b" strokeWidth={1.5} />
-      <path d={path(timeline.chat)} fill="none" stroke="#38bdf8" strokeWidth={1.5} />
-      <path d={path(timeline.raw)} fill="none" stroke="#a3ff12" strokeWidth={2} />
-      <line x1={x(t)} x2={x(t)} y1={0} y2={H} stroke="white" strokeWidth={2} />
-    </svg>
+    <div className="space-y-1">
+      <div data-track className="relative h-24 touch-none select-none overflow-hidden rounded bg-bg"
+        onPointerDown={(ev) => onSeek(timeAt(ev.clientX, ev.currentTarget))}
+        onPointerMove={onMove} onPointerUp={() => (drag.current = null)} onPointerCancel={() => (drag.current = null)}>
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+          {edl.cuts.map((c, i) => <rect key={i} x={vx(s + c.from)} y={0} width={vx(s + c.to) - vx(s + c.from)} height={H} fill="#ff000044" />)}
+          {edl.voice_fx.map((f, i) => <rect key={i} x={vx(s + f.from)} y={H - 8} width={vx(s + f.to) - vx(s + f.from)} height={8} fill="#b266ff" />)}
+          {curves && <>
+            <path d={curves.audio} fill="none" stroke="#6b6b7b" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+            <path d={curves.chat} fill="none" stroke="#38bdf8" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+            <path d={curves.raw} fill="none" stroke="#a3ff12" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+          </>}
+          {[context.detected.start, context.detected.end].map((d, i) => (
+            <line key={i} x1={vx(d)} x2={vx(d)} y1={0} y2={H} stroke="#ffffff88" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+          ))}
+        </svg>
+        {/* Dim the VOD outside the clip. */}
+        <div className="pointer-events-none absolute inset-y-0 left-0 bg-black/55" style={{ width: pct(s) }} />
+        <div className="pointer-events-none absolute inset-y-0 right-0 bg-black/55" style={{ left: pct(e) }} />
+        <div role="button" tabIndex={-1} aria-label="Clip: drag to slide it along the VOD"
+          onPointerDown={(ev) => begin("move", ev)}
+          className="absolute inset-y-0 cursor-grab border-y-2 border-accent bg-accent/10 active:cursor-grabbing"
+          style={{ left: pct(s), width: `${((e - s) / span) * 100}%` }} />
+        <div role="slider" tabIndex={0} aria-label="Clip start. Drag, or use left and right arrows (shift for 5s)."
+          aria-valuemin={0} aria-valuemax={e} aria-valuenow={Math.round(s * 10) / 10} aria-valuetext={fmtTime(s)}
+          onPointerDown={(ev) => begin("start", ev)} onKeyDown={keys("start")} className={handle} style={{ left: pct(s) }} />
+        <div role="slider" tabIndex={0} aria-label="Clip end. Drag, or use left and right arrows (shift for 5s)."
+          aria-valuemin={s} aria-valuemax={context.vodEnd ?? undefined} aria-valuenow={Math.round(e * 10) / 10} aria-valuetext={fmtTime(e)}
+          onPointerDown={(ev) => begin("end", ev)} onKeyDown={keys("end")} className={handle} style={{ left: pct(e) }} />
+        <div className="pointer-events-none absolute inset-y-0 z-20 w-0.5 bg-white" style={{ left: pct(t) }} />
+      </div>
+      <div className="flex justify-between text-[11px] text-muted">
+        <span>{fmtTime(v0)}</span>
+        <span>{fmtTime(v1)}</span>
+      </div>
+    </div>
   );
 }
 
@@ -262,7 +349,7 @@ function insertWord(words: Word[], w: Word): number {
 
 // ---------------------------------------------------------------- editor
 
-export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game, trend }: Props) {
+export function Editor({ clipId, initial, proxyUrl, timeline, context, peak, styles, game, trend }: Props) {
   const [edl, setEdl] = useState<EDL>(initial.edl);
   const [title, setTitle] = useState(initial.title);
   const [postCaption, setPostCaption] = useState(initial.postCaption);
@@ -357,25 +444,11 @@ export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game
     if (r.ok) setStatus("rendering");
   }
 
-  /** Trim to absolute VOD seconds [s, e]; shift every clip-local time and pull in context words. */
+  /** Trim to absolute VOD seconds [s, e]; shifts every clip-local time and pulls in transcript words for new range. */
   function trim(s: number, e: number) {
-    const min = timeline?.t0 ?? 0;
-    s = Math.max(min, Math.min(s, e - 5));
-    e = Math.max(s + 5, Math.min(e, s + 120));
-    update((x) => {
-      const old = x.source, d = s - old.start, nd = e - s;
-      const shift = <T extends { from: number; to: number }>(r: T): T => ({ ...r, from: Math.max(0, r.from - d), to: Math.min(nd, r.to - d) });
-      const kept = x.captions.words.map((w) => ({ ...w, s: w.s - d, e: w.e - d })).filter((w) => w.s >= 0 && w.s < nd);
-      const extra = (timeline?.words ?? []).filter((w) => w.s >= s && w.s < e && (w.s < old.start || w.s >= old.end))
-        .map((w) => ({ w: w.w, s: w.s - s, e: Math.min(nd, w.e - s) }));
-      x.captions.words = [...kept, ...extra].sort((a, b) => a.s - b.s);
-      x.cuts = x.cuts.map(shift).filter((r) => r.to > r.from);
-      x.voice_fx = x.voice_fx.map(shift).filter((r) => r.to > r.from);
-      x.zooms = x.zooms.map((z) => ({ ...z, at: z.at - d })).filter((z) => z.at >= 0 && z.at < nd);
-      x.source = { ...old, start: s, end: e };
-      return x;
-    });
+    update((x) => trimEdl(x, s, e, context.words, 0, context.vodEnd ?? Infinity));
   }
+  const seek = (abs: number) => { if (videoRef.current) videoRef.current.currentTime = abs; };
 
   function addFx(outT: number) {
     if (fxIn === null) return;
@@ -454,26 +527,34 @@ export function Editor({ clipId, initial, proxyUrl, timeline, peak, styles, game
         </div>
         {initial.reason && <p className="text-sm text-muted"><b className="text-text">Why we picked this:</b> {initial.reason}</p>}
 
-        {timeline && (
-          <section className="card space-y-2">
-            <span className="label">Trim · <span className="text-accent">score</span> · <span className="text-sky-400">chat</span> · audio</span>
-            <TimelineView videoRef={videoRef} timeline={timeline} edl={edl} onSeek={(abs) => { if (videoRef.current) videoRef.current.currentTime = abs; }} />
-            <div className="flex flex-wrap gap-2 text-sm">
-              <button className="btn" onClick={() => trim(edl.source.start + localNow(), edl.source.end)}>Set start at playhead</button>
-              <button className="btn" onClick={() => trim(edl.source.start, edl.source.start + localNow())}>Set end at playhead</button>
-              <button className="btn" onClick={() => trim(edl.source.start - 1, edl.source.end)} aria-label="Start 1 second earlier">◀ start</button>
-              <button className="btn" onClick={() => trim(edl.source.start + 1, edl.source.end)} aria-label="Start 1 second later">start ▶</button>
-              <button className="btn" onClick={() => trim(edl.source.start, edl.source.end - 1)} aria-label="End 1 second earlier">◀ end</button>
-              <button className="btn" onClick={() => trim(edl.source.start, edl.source.end + 1)} aria-label="End 1 second later">end ▶</button>
-            </div>
-            {edl.cuts.length > 0 && (
-              <p className="text-xs text-muted">
-                {edl.cuts.length} dead-air cut{edl.cuts.length > 1 ? "s" : ""} ·{" "}
-                <button className="underline" onClick={() => update((x) => ({ ...x, cuts: [] }))}>keep all pauses</button>
-              </p>
+        <section className="card space-y-2">
+          <span className="label">
+            Trim · drag the green handles to start earlier or end later
+            {timeline && <> · <span className="text-accent">score</span> · <span className="text-sky-400">chat</span> · audio</>}
+          </span>
+          <TrimTimeline videoRef={videoRef} timeline={timeline} edl={edl} context={context} onTrim={trim} onSeek={seek} />
+          <div className="grid gap-1 text-xs text-muted sm:grid-cols-2">
+            <span>Start <b className="text-text">{fmtTime(edl.source.start)}</b> · {fmtDelta(edl.source.start - context.detected.start, "earlier", "later")}</span>
+            <span>End <b className="text-text">{fmtTime(edl.source.end)}</b> · {fmtDelta(edl.source.end - context.detected.end, "earlier", "later")}</span>
+          </div>
+          <div className="flex flex-wrap gap-2 text-sm">
+            <button className="btn" onClick={() => trim(edl.source.start - 5, edl.source.end)} aria-label="Start 5 seconds earlier">◀ 5s start</button>
+            <button className="btn" onClick={() => trim(edl.source.start + 1, edl.source.end)} aria-label="Start 1 second later">start 1s ▶</button>
+            <button className="btn" onClick={() => trim(edl.source.start, edl.source.end - 1)} aria-label="End 1 second earlier">◀ 1s end</button>
+            <button className="btn" onClick={() => trim(edl.source.start, edl.source.end + 5)} aria-label="End 5 seconds later">end 5s ▶</button>
+            <button className="btn" onClick={() => trim(edl.source.start + localNow(), edl.source.end)}>Start at playhead</button>
+            <button className="btn" onClick={() => trim(edl.source.start, edl.source.start + localNow())}>End at playhead</button>
+            {(edl.source.start !== context.detected.start || edl.source.end !== context.detected.end) && (
+              <button className="btn" onClick={() => { trim(context.detected.start, context.detected.end); seek(context.detected.start); }}>Reset to detected</button>
             )}
-          </section>
-        )}
+          </div>
+          {edl.cuts.length > 0 && (
+            <p className="text-xs text-muted">
+              {edl.cuts.length} dead-air cut{edl.cuts.length > 1 ? "s" : ""} ·{" "}
+              <button className="underline" onClick={() => update((x) => ({ ...x, cuts: [] }))}>keep all pauses</button>
+            </p>
+          )}
+        </section>
 
         <section className="card grid gap-4 md:grid-cols-[1fr_auto]">
           <div className="space-y-2">
