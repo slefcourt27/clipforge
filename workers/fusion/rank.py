@@ -2,7 +2,7 @@
 import json
 
 from workers.env import MODEL_FINAL
-from workers.llm import Cost, json_call
+from workers.llm import Cost, CreditExhausted, json_call
 
 RANK_SYSTEM = """You are a short-form video editor for gaming streamers. You receive candidate moments from one
 VOD with transcript, chat summary, signal breakdown and a vision description. Pick the best ones for TikTok,
@@ -40,6 +40,8 @@ def rank(cands: list[dict], game: dict, n: int, style_ids: list[str], voice_ids:
             f"Return the best {n}.\nCandidates:\n{json.dumps(payload, default=str)[:180000]}")
     try:
         out = json_call(MODEL_FINAL, RANK_SYSTEM, user, max_tokens=8000, cost=cost)["clips"]
+    except CreditExhausted:
+        raise
     except Exception:
         out = []
     by_id = {c["id"]: c for c in cands}

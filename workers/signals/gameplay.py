@@ -4,7 +4,7 @@ import subprocess
 import numpy as np
 
 from workers.env import FFMPEG, MODEL_FINAL
-from workers.llm import Cost, json_call
+from workers.llm import Cost, CreditExhausted, json_call
 from workers.signals.chat import rolling_z
 
 FW, FH = 160, 90
@@ -113,5 +113,7 @@ def vision_check(proxy: str, start: float, end: float, game: str, cost: Cost) ->
     try:
         return json_call(MODEL_FINAL, VISION_SYSTEM, f"Game: {game}. What is happening?", images=frames,
                          max_tokens=300, cost=cost)
+    except CreditExhausted:
+        raise
     except Exception as e:
         return {"error": str(e)}

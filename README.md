@@ -39,5 +39,5 @@ Tests: `npm test` (vitest + pytest). Real-render tests need `FFMPEG=/opt/homebre
 3. Deploy `apps/web` to Vercel (root directory `apps/web`), same env vars.
 4. Register OAuth callbacks: `https://<domain>/api/auth/callback/twitch` and `/kick`.
 5. Stripe webhook: `https://<domain>/api/stripe/webhook` for `checkout.session.completed` and `customer.subscription.*`.
-6. R2 bucket CORS: allow GET from your domain (the editor draws the preview video onto a canvas).
+6. R2 bucket CORS: allow GET and PUT from your domain and expose the `ETag` header (the editor draws the preview video onto a canvas; uploads go to R2 in parts and need each part's ETag).
 7. Add your email to `ADMIN_EMAILS` for `/admin/jobs`, `/admin/trends`, `/admin/costs`.

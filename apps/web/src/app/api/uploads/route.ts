@@ -1,11 +1,11 @@
 import { asc, eq } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { quotaError } from "@/lib/access";
-import { signedPutUrl } from "@/lib/r2";
+import { signedMultipartUpload } from "@/lib/r2";
 import { apiUser } from "@/lib/session";
-import { checkUpload } from "@/lib/uploads";
+import { checkUpload, partSize } from "@/lib/uploads";
 
-/** Step 1: create the VOD row and return a one-time R2 upload URL. The browser PUTs the file directly. */
+/** Step 1: create the VOD row and start an R2 multipart upload. The browser PUTs each part directly. */
 export async function POST(req: Request) {
   const { user, error } = await apiUser();
   if (!user) return error;
@@ -24,10 +24,12 @@ export async function POST(req: Request) {
   const title = String(body.filename).replace(/\.[^.]+$/, "").slice(0, 200);
   const id = crypto.randomUUID();
   const key = `vods/${id}/original.${checked.ext}`;
+  const partBytes = partSize(body.size);
+  const { uploadId, partUrls } = await signedMultipartUpload(key, body.contentType, body.size, partBytes);
   await db.insert(schema.vods).values({
     id, channelId: channel.id, platform: "upload", platformVideoId: id, sourceUrl: `r2://${key}`,
     title, durationS: Math.round(body.durationS), stage: "uploading",
-    meta: { upload_key: key, upload_size: body.size, game_slug: game, declared_duration_s: body.durationS },
+    meta: { upload_key: key, upload_size: body.size, upload_id: uploadId, game_slug: game, declared_duration_s: body.durationS },
   });
-  return Response.json({ id, putUrl: await signedPutUrl(key, body.contentType, body.size) });
+  return Response.json({ id, partSize: partBytes, partUrls });
 }

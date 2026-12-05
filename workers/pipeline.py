@@ -19,7 +19,8 @@ from workers.fusion import rank as rank_mod
 from workers.fusion.score import fuse
 from workers.fusion.windows import windows as build_windows
 from workers.ingest import kick, media, twitch
-from workers.llm import Cost
+from workers import llm
+from workers.llm import Cost, CreditExhausted
 from workers.render import captions_ass, compose, deadair, detect
 from workers.render.edl import validate
 from workers.render.timeline import segments, to_output
@@ -38,13 +39,19 @@ def run(job_id: str, gpu=None):
     if not job:
         return
     handler = HANDLERS[job["type"]]
+    llm.JOB_SPEND["usd"] = 0.0
     try:
         result, cost = handler(job, gpu)
+        result = {**(result or {}), "llm_usd": round(llm.JOB_SPEND["usd"], 5)}
         db.finish_job(job_id, result, cost)
     except Exception as e:
         log.exception("job %s failed", job_id)
-        db.fail_job(job_id, f"{e}\n{traceback.format_exc()[-1500:]}")
-        if job.get("vod_id") and job["attempts"] >= 3:
+        credit = isinstance(e, CreditExhausted)
+        db.fail_job(job_id, f"{e}\n{traceback.format_exc()[-1500:]}", llm_usd=round(llm.JOB_SPEND["usd"], 5),
+                    error_kind="anthropic_credit" if credit else None)
+        if credit:  # retrying can't help until credit is added, and would re-spend download/transcription costs
+            db.run("update jobs set attempts=greatest(attempts,3) where id=%s", job_id)
+        if job.get("vod_id") and (credit or job["attempts"] >= 3):
             db.set_vod(str(job["vod_id"]), status="failed", error=friendly_error(e))
         if job["type"] == "render" and job["attempts"] >= 3:
             db.run("update clips set status='failed' where id=%s", job["payload"]["clip_id"])
@@ -53,6 +60,8 @@ def run(job_id: str, gpu=None):
 
 def friendly_error(e: Exception) -> str:
     s = str(e)
+    if isinstance(e, CreditExhausted):
+        return "Clip finding is paused for a moment on our side. Retry this VOD a little later."
     if "not found or not public" in s:
         return "We couldn't find that VOD. It may be private, deleted or still processing on Twitch/Kick."
     if "original" in s and ("404" in s or "Not Found" in s or "NoSuchKey" in s):

@@ -6,7 +6,7 @@ import httpx
 import numpy as np
 
 from workers.env import MODEL_FINAL
-from workers.llm import Cost, json_call
+from workers.llm import Cost, CreditExhausted, json_call
 
 HOOK_PATTERNS = [
     ("pov", re.compile(r"^\s*pov\b", re.I)),
@@ -87,6 +87,8 @@ def caption_style_from_image(url: str, cost: Cost) -> dict | None:
     try:
         img = httpx.get(url, timeout=20).content
         r = json_call(MODEL_FINAL, STYLE_SYSTEM, "Describe the caption style.", images=[img], max_tokens=400, cost=cost)
+    except CreditExhausted:
+        raise
     except Exception:
         return None
     return r if r.get("has_captions") else None

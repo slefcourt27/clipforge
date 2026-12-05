@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { creditStatus } from "@/lib/credit";
 
 type Row = { day: string; cost: number; hours: number; jobs: number };
 
@@ -13,9 +14,17 @@ export default async function Costs() {
   const last7 = rows.slice(0, 7);
   const cost7 = last7.reduce((a, r) => a + r.cost, 0), hours7 = last7.reduce((a, r) => a + r.hours, 0);
   const perHour = hours7 ? cost7 / hours7 : 0;
+  const credit = await creditStatus();
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">Costs</h1>
+      <div className={`card ${credit.exhausted ? "border-red-500" : credit.warn ? "border-yellow-500" : ""}`}>
+        <p>Anthropic API (estimate): <b>${credit.spentUsd.toFixed(2)}</b>
+          {credit.budgetUsd ? <> of <b>${credit.budgetUsd.toFixed(2)}</b> prepaid credit</> : null}
+          {credit.since ? <> since {credit.since}</> : <> all time</>}</p>
+        {credit.exhausted && <p role="alert" className="text-red-400">Credit is used up: the API is refusing requests, so nothing more is charged. New videos are paused until you add credit.</p>}
+        {!credit.budgetUsd && <p className="text-xs text-muted">Set ANTHROPIC_CREDIT_USD (and ANTHROPIC_CREDIT_SINCE) to get a low-credit warning.</p>}
+      </div>
       <div className={`card ${perHour > 1 ? "border-red-500" : ""}`}>
         <p>Last 7 days: <b>${cost7.toFixed(2)}</b> over <b>{hours7.toFixed(1)}</b> stream hours = <b>${perHour.toFixed(2)}</b> / stream hour</p>
         {perHour > 1 && <p role="alert" className="text-red-400">Above the $1.00 per stream hour alert threshold.</p>}
