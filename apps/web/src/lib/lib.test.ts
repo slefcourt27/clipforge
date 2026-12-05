@@ -80,3 +80,19 @@ describe("anthropic credit warning", () => {
     expect(creditLevel(100, null, 80).warn).toBe(false);
   });
 });
+
+describe("bubble placement (must match workers/render/layout.py bubble_px)", () => {
+  it("converts fractions to even pixels and keeps the bubble on screen", async () => {
+    const { bubblePx } = await import("@clipforge/shared");
+    expect(bubblePx({ x: 0.5, y: 0.6, size: 0.3 })).toEqual({ x: 540, y: 1152, d: 324 });
+    expect(bubblePx(undefined)).toEqual({ x: 40, y: 160, d: 400 });
+    const p = bubblePx({ x: 0.95, y: 0.99, size: 0.5 });
+    expect([p.x, p.y]).toEqual([540, 1380]);
+  });
+  it("schema accepts bubble and caption position", () => {
+    const ok = edlSchema.safeParse({ ...edl, layout: { ...edl.layout, type: "bubble", bubble: { x: 0.1, y: 0.1, size: 0.3 } },
+      captions: { ...edl.captions, y_pct: 40 } });
+    expect(ok.success).toBe(true);
+    expect(edlSchema.safeParse({ ...edl, captions: { ...edl.captions, y_pct: 200 } }).success).toBe(false);
+  });
+});

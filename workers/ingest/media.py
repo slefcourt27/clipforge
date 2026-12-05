@@ -27,10 +27,14 @@ def download_proxy(url: str, out_mp4: str):
 
 
 def section_cmd(url: str, start: float, end: float, out_mp4: str, max_height: int = 1080) -> list[str]:
-    """Full quality for just one clip window, with a pad on both sides."""
+    """Full quality for just one clip window, with a pad on both sides.
+
+    Stream copy, no re-encode: `--force-keyframes-at-cuts` made yt-dlp re-encode the whole window with
+    x264's slow default preset before the real render even started. The renderer trims frame-accurately
+    itself, and ffmpeg's stream copy keeps the seek point at t=0 (MP4 edit list), so src_offset still holds."""
     a, b = max(0.0, start - PAD_S), end + PAD_S
     return [YTDLP, "-q", "-f", f"bv*[height<={max_height}]+ba/b[height<={max_height}]",
-            "--download-sections", f"*{a:.2f}-{b:.2f}", "--force-keyframes-at-cuts",
+            "--download-sections", f"*{a:.2f}-{b:.2f}",
             "--merge-output-format", "mp4", "-o", out_mp4, url]
 
 
@@ -64,9 +68,10 @@ def upload_proxy(src: str, out_mp4: str):
 
 
 def cut_section(src: str, start: float, end: float, out_mp4: str, max_height: int = 1080) -> float:
-    """Exact (re-encoded) cut of one clip window plus pad; returns src_offset like download_section."""
+    """Exact (re-encoded) cut of one clip window plus pad; returns src_offset like download_section.
+    It is only an intermediate for the render, so encode it fast at high quality (ultrafast, crf 14)."""
     a = max(0.0, start - PAD_S)
     _run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}", "-i", src, "-t", f"{end + PAD_S - a:.3f}",
-          "-vf", f"scale=-2:'min({max_height},ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+          "-vf", f"scale=-2:'min({max_height},ih)'", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "14",
           "-c:a", "aac", "-b:a", "192k", out_mp4])
     return -(start - a)

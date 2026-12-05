@@ -150,3 +150,32 @@ def test_upload_media_steps(tmp_path, monkeypatch):
     assert off == -5.0                                           # file starts 5 s (the pad) before the clip
     assert media.probe_duration(str(tmp_path / "cut.mp4")) == pytest.approx(20, abs=0.2)
     assert media.cut_section(str(src), 2.0, 12.0, str(tmp_path / "early.mp4")) == -2.0  # pad clipped at 0
+
+
+def test_bubble_position_and_size_reach_the_render():
+    from workers.render.layout import bubble_px, filtergraph
+    lay = {"type": "bubble", "cam_box": [0.7, 0.0, 0.3, 0.3], "game_box": [0.0, 0.0, 1.0, 1.0],
+           "bubble": {"x": 0.5, "y": 0.6, "size": 0.3}}
+    e = base_edl(layout=lay)
+    assert e["layout"]["bubble"] == {"x": 0.5, "y": 0.6, "size": 0.3}
+    x, y, d = bubble_px(e["layout"]["bubble"])
+    assert (x, y, d) == (540, 1152, 324)
+    assert f"overlay={x}:{y}" in filtergraph(e["layout"])
+    assert bubble_px({"x": 0.95, "y": 0.99, "size": 0.5})[:2] == (1080 - 540, 1920 - 540)  # kept on screen
+    with pytest.raises(edl_mod.EDLError):
+        base_edl(layout={**lay, "bubble": {"x": 0.1, "y": 0.1, "size": 2}})
+
+
+def test_caption_position_override_and_inserted_words():
+    words = [{"w": "late", "s": 5.0, "e": 5.3}, {"w": "early", "s": 1.0, "e": 1.2}, {"w": "  ", "s": 2, "e": 2.1}]
+    e = base_edl(captions={"style_id": "bold_pop_yellow", "y_pct": 30, "words": words})
+    assert [w["w"] for w in e["captions"]["words"]] == ["early", "late"]  # sorted, blanks dropped
+    ass = captions_ass.build(e, segments(e), captions_ass.styles()["bold_pop_yellow"])
+    assert f"\\pos(540,{round(1920 * 0.3)})" in ass
+    with pytest.raises(edl_mod.EDLError):
+        base_edl(captions={"style_id": "bold_pop_yellow", "y_pct": 120, "words": []})
+
+
+def test_section_download_is_stream_copy():
+    from workers.ingest import media
+    assert "--force-keyframes-at-cuts" not in media.section_cmd("https://x", 100, 130, "o.mp4")

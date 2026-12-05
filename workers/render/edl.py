@@ -81,6 +81,13 @@ def validate(edl: dict, style_ids: set[str] | None = None) -> dict:
         layout["game_box"] = _box(lay.get("game_box"), "layout.game_box")
     if lay["type"] == "bubble":
         layout["focus_x"] = _num(lay.get("focus_x", 0.5), "layout.focus_x", 0, 1)
+        b = lay.get("bubble")
+        if b is not None:
+            if not isinstance(b, dict):
+                raise EDLError("layout.bubble must be {x, y, size}")
+            size = _num(b.get("size"), "layout.bubble.size", 0.1, 0.8)
+            layout["bubble"] = {"x": _num(b.get("x"), "layout.bubble.x", 0, 1),
+                                "y": _num(b.get("y"), "layout.bubble.y", 0, 1), "size": size}
 
     for f in edl.get("voice_fx") or []:
         if f.get("preset") not in presets():
@@ -103,8 +110,12 @@ def validate(edl: dict, style_ids: set[str] | None = None) -> dict:
     for i, w in enumerate(caps.get("words") or []):
         s = _num(w.get("s"), f"word[{i}].s", 0, dur)
         e = _num(w.get("e"), f"word[{i}].e", 0, dur)
-        words.append({"w": _text(w.get("w"), 40), "s": s, "e": max(e, s + 0.01),
+        text = _text(w.get("w"), 40).strip()
+        if not text:
+            continue
+        words.append({"w": text, "s": s, "e": max(e, s + 0.01),
                       "emph": bool(w.get("emph")), "emoji": _text(w.get("emoji") or "", 8)})
+    words.sort(key=lambda w: w["s"])  # words the user inserted can arrive out of order
 
     clean = {
         "source": {"vod_id": str(src.get("vod_id", "")), "start": start, "end": end},
@@ -113,7 +124,8 @@ def validate(edl: dict, style_ids: set[str] | None = None) -> dict:
         "zooms": zooms,
         "hook": hook,
         "captions": {"style_id": _style(caps.get("style_id", "bold_pop_yellow")),
-                     "enabled": caps.get("enabled", True) is not False, "words": words},
+                     "enabled": caps.get("enabled", True) is not False, "words": words,
+                     **({"y_pct": _num(caps["y_pct"], "captions.y_pct", 5, 95)} if caps.get("y_pct") is not None else {})},
         "voice_fx": _ranges(edl.get("voice_fx"), "voice_fx", dur, extra=("preset",)),
         "audio": {"target_lufs": _num((edl.get("audio") or {}).get("target_lufs", -14), "audio.target_lufs", -30, -6)},
     }
